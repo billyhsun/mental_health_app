@@ -41,9 +41,9 @@ For an existing database, run [the profile region migration](supabase/add-profil
 
 ## Web display ads
 
-Set `ADSENSE_PUBLISHER_ID` to your `ca-pub-…` publisher ID and `ADSENSE_DISPLAY_SLOT_ID` to the numeric ID of a responsive display ad unit. Add both to Vercel’s Production environment and redeploy. A valid publisher ID enables `/ads.txt` and the AdSense verification meta tag. Both values enable one manual display ad below the homepage questionnaire list.
+Set `ADSENSE_PUBLISHER_ID` to your `ca-pub-…` publisher ID and `ADSENSE_DISPLAY_SLOT_ID` to the numeric ID of a responsive display ad unit. Add both to Vercel’s Production environment and redeploy. A valid publisher ID enables `/ads.txt` and the AdSense verification meta tag. Both values enable a shared display banner below the homepage questionnaire list and below the anxiety, depression, and stress questionnaire forms.
 
-Add the Stillpoint domain to AdSense for review. Keep Auto ads off for this site to retain the single homepage placement. Configure any required consent messages for the regions you serve in AdSense’s Privacy & messaging settings. The app requests non-personalized ads and does not send profile or questionnaire values as ad parameters.
+Add the Stillpoint domain to AdSense for review. Keep Auto ads off for this site to retain the manual placement. Configure any required consent messages for the regions you serve in AdSense’s Privacy & messaging settings. The app requests non-personalized ads and does not send profile or questionnaire values as ad parameters.
 
 ## Android and iOS
 

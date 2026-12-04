@@ -6,9 +6,11 @@ const assessments = [
   { id: 'stress_moderate', title: 'Stress', icon: '✳', tone: 'peach', description: 'Consider tension, irritability, and how hard it has been to unwind.' },
 ];
 const home = document.querySelector('#home');
-const displayAd = home.querySelector('.display-ad');
+const displayAd = document.querySelector('.display-ad');
 let adScript;
 let adRequested = false;
+let adEligible = false;
+let adFailed = false;
 const flow = document.querySelector('#flow');
 const title = document.querySelector('#flow-title');
 const panel = document.querySelector('#panel');
@@ -257,8 +259,13 @@ async function loadAccountProfile(identity) {
   }
 }
 
-function showDisplayAd() {
-  if (!displayAd || adRequested) return;
+function setDisplayAdVisible(visible) {
+  adEligible = visible;
+  if (!displayAd || adFailed) return;
+  if (!visible || adRequested) {
+    displayAd.hidden = !visible;
+    return;
+  }
   const unit = displayAd.querySelector('.adsbygoogle');
   if (!adScript) {
     adScript = document.createElement('script');
@@ -267,7 +274,7 @@ function showDisplayAd() {
     adScript.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + unit.dataset.adClient;
     adScript.addEventListener('load', () => {
       adScript.dataset.loaded = 'true';
-      if (!home.hidden) showDisplayAd();
+      if (adEligible) setDisplayAdVisible(true);
     });
     document.head.append(adScript);
     return;
@@ -280,6 +287,7 @@ function showDisplayAd() {
     queue.requestNonPersonalizedAds = 1;
     queue.push({});
   } catch {
+    adFailed = true;
     displayAd.hidden = true;
   }
 }
@@ -292,7 +300,7 @@ function showHomeRoute() {
   const showProfile = location.hash === '#profile';
   profile.hidden = !showProfile;
   home.hidden = showProfile;
-  if (!showProfile) showDisplayAd();
+  setDisplayAdVisible(!showProfile);
   if (showProfile) {
     loadProfileForm();
     if (accountSession) void loadFeelings(accountSession);
@@ -345,6 +353,7 @@ function notice(message, role = 'status') {
 }
 
 async function open(assessment) {
+  setDisplayAdVisible(false);
   session?.controller.abort();
   const active = { controller: new AbortController(), assessment };
   session = active;
@@ -456,6 +465,7 @@ function renderSurvey(active, survey, questions) {
     element('p', 'Answer based on how you’ve felt over the past week. When you submit, your answers are sent to the survey service to calculate a result.'),
     ...(visibleFields.length < fields.length ? [element('p', 'Saved profile details will be included with your answers.')] : []),
     count, progress, form);
+  setDisplayAdVisible(true);
 }
 
 function renderResult(assessment, result) {
@@ -463,6 +473,7 @@ function renderResult(assessment, result) {
     throw new Error('Unexpected model result');
   }
   const label = 'Model likelihood of moderate ' + assessment.title.toLowerCase();
+  setDisplayAdVisible(false);
   const value = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(result.positive);
   const summary = element('div', '', 'result');
   summary.append(element('p', label), element('strong', value));

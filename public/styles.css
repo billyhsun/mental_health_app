@@ -35,7 +35,7 @@ h3 { font-size: 1.25rem; letter-spacing: -.03em; }
 :focus-visible { outline: 3px solid #644c8f; outline-offset: 4px; }
 #questionnaires { padding-block: 2.75rem 3rem; }
 #suggestion:empty { display: none; }
-.display-ad { margin-bottom: 2rem; }
+.display-ad { margin-block: 2.5rem 2rem; }
 .display-ad .adsbygoogle { display: block; }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; }
 .card { display: flex; flex-direction: column; align-items: start; border: 1px solid #dce4d9; border-radius: 1.25rem; padding: 1.4rem; background: #fff; }
