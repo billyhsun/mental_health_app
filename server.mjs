@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { accountPolicy, handleAccount } from './account.mjs';
 
 const upstream = new URL(process.env.SURVEY_API_URL ??
-  'https://kangleelab-modern-489345092369.northamerica-northeast2.run.app/surveys');
+  'https://kangleelab-legacy-489345092369.northamerica-northeast2.run.app/surveys');
 const surveys = new Map([
   ['anxiety_moderate', ['dass', 'anxiety']],
   ['depression_moderate', ['dass', 'depression']],

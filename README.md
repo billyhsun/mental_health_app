@@ -1,6 +1,6 @@
 # Stillpoint
 
-A mental health questionnaire app inspired by lab-surveys. The homepage asks how you feel today and suggests a questionnaire based on your selection. The available models estimate likelihoods for moderate anxiety, depression symptoms, and stress using the same Kang Lee Lab Cloud Run service as the height prediction app.
+A mental health questionnaire app inspired by lab-surveys. The homepage asks how you feel today and suggests a questionnaire based on your selection. The models estimate likelihoods for moderate anxiety, depression symptoms, and stress using the Kang Lee Lab legacy Cloud Run service.
 
 ## Run locally
 
@@ -15,11 +15,11 @@ Open http://127.0.0.1:3000. Run `npm run check` to validate JavaScript syntax.
 
 | Environment variable | Purpose |
 | --- | --- |
-| `SURVEY_API_URL` | Override the upstream URL, including its `/surveys` prefix. Defaults to the modern Kang Lee Lab Cloud Run service documented in the height prediction repo. |
+| `SURVEY_API_URL` | Override the upstream URL, including its `/surveys` prefix. Defaults to the legacy Kang Lee Lab Cloud Run service that runs the DASS models. |
 | `HOST` | Bind address. Defaults to `127.0.0.1`. Set to `0.0.0.0` for container hosting. |
 | `PORT` | Bind port. Defaults to `3000`. |
 
-The Node server serves the frontend and proxies survey and model requests. Keep the server with the frontend when hosting. Question definitions come from `GET /surveys/survey/<id>`. The app submits the survey ID, mode, ordered answers, and elapsed time to `POST /surveys/results`.
+The Node server serves the frontend and proxies survey and model requests. Question definitions come from `GET /surveys/survey/<id>`. The app sends `{ survey: "dass", mode, data, duration }` to `POST /surveys/results`. The mode is `anxiety`, `depression`, or `stress`. The answer object uses the definition's question IDs in order and contains integer values or integer strings. The model returns a numeric `positive` probability. Scoring runs as a guest request and works independently of Clerk and Supabase.
 
 ## Accounts and daily feelings
 
