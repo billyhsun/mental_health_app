@@ -1,10 +1,11 @@
 let clerk;
 
-function loadScript(src) {
+function loadScript(src, publishableKey) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = src;
     script.crossOrigin = 'anonymous';
+    if (publishableKey) script.dataset.clerkPublishableKey = publishableKey;
     script.onload = resolve;
     script.onerror = reject;
     document.head.append(script);
@@ -16,12 +17,13 @@ export async function initializeAccount(onSession, onUnavailable) {
     const response = await fetch('/api/account/config');
     if (!response.ok) throw new Error('Account configuration unavailable');
     const { enabled, issuer, publishableKey } = await response.json();
-    if (!enabled) return;
-    await Promise.all([
-      loadScript(issuer + '/npm/@clerk/ui@1/dist/ui.browser.js'),
-      loadScript(issuer + '/npm/@clerk/clerk-js@6/dist/clerk.browser.js'),
-    ]);
-    clerk = new window.Clerk(publishableKey);
+    if (!enabled) {
+      onUnavailable('Sign-in is not configured for this deployment.');
+      return;
+    }
+    await loadScript(issuer + '/npm/@clerk/ui@1/dist/ui.browser.js');
+    await loadScript(issuer + '/npm/@clerk/clerk-js@6/dist/clerk.browser.js', publishableKey);
+    clerk = window.Clerk;
     await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
 
     const accountButton = document.querySelector('#account-button');

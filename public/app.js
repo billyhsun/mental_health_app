@@ -263,8 +263,8 @@ function showHomeRoute() {
 
 window.addEventListener('hashchange', showHomeRoute);
 showHomeRoute();
-void initializeAccount(changeAccount, () => {
-  profileStorage.textContent = 'Sign-in is temporarily unavailable.';
+void initializeAccount(changeAccount, (message = 'Sign-in is temporarily unavailable.') => {
+  profileStorage.textContent = message;
 });
 
 async function request(path, active, options) {
