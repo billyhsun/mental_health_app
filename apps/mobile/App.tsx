@@ -27,6 +27,16 @@ type Question = {
 };
 type Definition = { survey_id: string; survey_mode: string; pages: { questions: Question[] }[] };
 type Account = { accountId: string | null; getToken: () => Promise<string | null>; signOut?: () => Promise<unknown> };
+const genders = ['Male', 'Female', 'Other'];
+const ethnicities = [
+  'Black', 'East Asian', 'Indigenous', 'Latino or Hispanic', 'Middle Eastern or North African',
+  'Pacific Islander', 'South Asian', 'Southeast Asian', 'White', 'Mixed or multiple ethnicities',
+  'Other', 'Prefer not to say',
+];
+
+function matchingOption(value: string | undefined, options: string[]) {
+  return options.find((option) => option.toLowerCase() === value?.trim().toLowerCase()) ?? '';
+}
 
 function dayKey() {
   const date = new Date();
@@ -69,6 +79,24 @@ function Input({ label, value, onChange, kind }: {
 
 function Status({ text }: { text: string }) {
   return text ? <Text accessibilityLiveRegion="polite" style={styles.body}>{text}</Text> : null;
+}
+
+function ProfileSelect({ label, value, options, onChange }: {
+  label: string; value: string; options: string[]; onChange: (value: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <Pressable style={styles.choice} accessibilityRole="button" accessibilityLabel={label + ': ' + (value || 'Optional')}
+      accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}>
+      <Text style={styles.body}>{value || 'Select ' + label.toLowerCase() + ' (optional)'} ▾</Text>
+    </Pressable>
+    {expanded && ['', ...options].map((option) => <Pressable key={option} accessibilityRole="radio"
+      accessibilityState={{ checked: option === value }} style={[styles.choice, option === value && styles.selected]}
+      onPress={() => { onChange(option); setExpanded(false); }}>
+      <Text style={styles.body}>{option || 'Leave blank'}</Text>
+    </Pressable>)}
+  </View>;
 }
 
 function AuthForm() {
@@ -283,7 +311,14 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
     ]).then(([details, history]) => {
       if (controller.signal.aborted) return;
       setSavedProfile(details.profile);
-      setProfile({ age: String(details.profile?.age ?? ''), gender: details.profile?.gender ?? '', ethnicity: details.profile?.ethnicity ?? '' });
+      const savedAge = details.profile?.age;
+      const age = savedAge != null && savedAge >= 16 && savedAge <= 120 ? String(savedAge) : '';
+      const gender = matchingOption(details.profile?.gender, genders);
+      const ethnicity = matchingOption(details.profile?.ethnicity, ethnicities);
+      setProfile({ age, gender, ethnicity });
+      if ((savedAge != null && !age) || (details.profile?.gender && !gender) || (details.profile?.ethnicity && !ethnicity)) {
+        setStatus('Review your profile before saving. Some older values fall outside the available options.');
+      }
       setFeelings(history.feelings);
       setProfileReady(true);
     }).catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
@@ -301,8 +336,10 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
   function saveProfile() {
     void action(async () => {
       const age = profile.age.trim();
-      if (age && (!/^\d+$/.test(age) || Number(age) > 130)) throw new Error('Enter an age between 0 and 130.');
-      const data = { age: age ? Number(age) : null, gender: profile.gender.trim(), ethnicity: profile.ethnicity.trim() };
+      if (age && (!/^\d+$/.test(age) || Number(age) < 16 || Number(age) > 120)) {
+        throw new Error('Enter a whole-number age between 16 and 120.');
+      }
+      const data = { age: age ? Number(age) : null, gender: profile.gender, ethnicity: profile.ethnicity };
       await privateRequest('profile', 'PUT', data);
       setSavedProfile(data);
       setStatus('Profile saved.');
@@ -345,9 +382,9 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
         <Text style={styles.title}>Your profile</Text>
         {!accountId ? canSignIn ? <AuthForm /> : <Text style={styles.body}>Sign-in is unavailable in this build. You can still use questionnaires as a guest.</Text> : <>
           {profileReady && <View style={styles.card}>
-            <Input label="Age" kind="number" value={profile.age} onChange={(age) => setProfile({ ...profile, age })} />
-            <Input label="Gender" value={profile.gender} onChange={(gender) => setProfile({ ...profile, gender })} />
-            <Input label="Ethnicity" value={profile.ethnicity} onChange={(ethnicity) => setProfile({ ...profile, ethnicity })} />
+            <Input label="Age (16–120)" kind="number" value={profile.age} onChange={(age) => setProfile({ ...profile, age })} />
+            <ProfileSelect label="Gender" value={profile.gender} options={genders} onChange={(gender) => setProfile({ ...profile, gender })} />
+            <ProfileSelect label="Ethnicity" value={profile.ethnicity} options={ethnicities} onChange={(ethnicity) => setProfile({ ...profile, ethnicity })} />
             <Button label="Save profile" onPress={saveProfile} disabled={busy} />
           </View>}
           {!profileReady && !status && <ActivityIndicator />}

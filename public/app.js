@@ -81,10 +81,18 @@ function readProfile() {
 
 function loadProfileForm() {
   const details = readProfile();
-  for (const name of ['age', 'gender', 'ethnicity']) {
-    profileForm.elements.namedItem(name).value = details[name] ?? '';
+  const age = profileForm.elements.namedItem('age');
+  age.value = details.age ?? '';
+  let review = !age.validity.valid;
+  if (review) age.value = '';
+  for (const name of ['gender', 'ethnicity']) {
+    const field = profileForm.elements.namedItem(name);
+    const oldValue = String(details[name] ?? '').trim().toLowerCase();
+    const choice = [...field.options].find(({ value }) => value.toLowerCase() === oldValue);
+    field.value = choice?.value ?? '';
+    if (!choice) review = true;
   }
-  profileStatus.textContent = '';
+  profileStatus.textContent = review ? 'Review your profile before saving. Some older values fall outside the available options.' : '';
 }
 
 function setProfileBusy(busy) {
@@ -94,7 +102,6 @@ function setProfileBusy(busy) {
 profileForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const details = Object.fromEntries(new FormData(profileForm));
-  for (const name of ['gender', 'ethnicity']) details[name] = details[name].trim();
   const identity = accountSession;
   setProfileBusy(true);
   try {

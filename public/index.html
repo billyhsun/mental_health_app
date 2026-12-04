@@ -48,9 +48,23 @@
       <p id="profile-storage">Guest profile details are saved in this browser.</p>
       <p>Matching age and gender values can prefill questionnaire answers for you to review before submitting.</p>
       <form id="profile-form">
-        <div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" min="0" max="130" step="1"></div>
-        <div class="field"><label for="profile-gender">Gender</label><input id="profile-gender" name="gender" type="text" maxlength="100"></div>
-        <div class="field"><label for="profile-ethnicity">Ethnicity</label><input id="profile-ethnicity" name="ethnicity" type="text" maxlength="200"></div>
+        <div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" min="16" max="120" step="1"></div>
+        <div class="field"><label for="profile-gender">Gender</label>
+          <select id="profile-gender" name="gender">
+            <option value="">Select gender (optional)</option>
+            <option>Male</option><option>Female</option><option>Other</option>
+          </select>
+        </div>
+        <div class="field"><label for="profile-ethnicity">Ethnicity</label>
+          <select id="profile-ethnicity" name="ethnicity">
+            <option value="">Select ethnicity (optional)</option>
+            <option>Black</option><option>East Asian</option><option>Indigenous</option>
+            <option>Latino or Hispanic</option><option>Middle Eastern or North African</option>
+            <option>Pacific Islander</option><option>South Asian</option><option>Southeast Asian</option>
+            <option>White</option><option>Mixed or multiple ethnicities</option>
+            <option>Other</option><option>Prefer not to say</option>
+          </select>
+        </div>
         <div class="actions">
           <button class="button" type="submit">Save profile</button>
           <button id="clear-profile" class="button secondary" type="button">Clear profile</button>
