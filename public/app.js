@@ -16,6 +16,7 @@ const profileKey = 'stillpoint-profile';
 let session;
 let accountSession = null;
 let accountProfile = {};
+let profileLoad;
 let chosenMood = '';
 const profileStorage = document.querySelector('#profile-storage');
 const historySection = document.querySelector('#feeling-history');
@@ -24,6 +25,7 @@ const historyStatus = document.querySelector('#history-status');
 const dailyActions = document.querySelector('#daily-actions');
 const dailyStatus = document.querySelector('#daily-status');
 const saveFeeling = document.querySelector('#save-feeling');
+const questionnaires = new Map();
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -85,7 +87,7 @@ function loadProfileForm() {
   age.value = details.age ?? '';
   let review = !age.validity.valid;
   if (review) age.value = '';
-  for (const name of ['gender', 'ethnicity']) {
+  for (const name of ['gender', 'ethnicity', 'region']) {
     const field = profileForm.elements.namedItem(name);
     const oldValue = String(details[name] ?? '').trim().toLowerCase();
     const choice = [...field.options].find(({ value }) => value.toLowerCase() === oldValue);
@@ -210,7 +212,7 @@ saveFeeling.addEventListener('click', async () => {
   }
 });
 
-async function changeAccount(identity) {
+function changeAccount(identity) {
   const wasSignedIn = Boolean(accountSession);
   accountSession = identity;
   accountProfile = {};
@@ -236,7 +238,10 @@ async function changeAccount(identity) {
     : 'Guest profile details are saved in this browser. Sign in to save a profile and track your daily feelings.';
   loadProfileForm();
   setProfileBusy(Boolean(identity));
-  if (!identity) return;
+  profileLoad = identity ? loadAccountProfile(identity) : undefined;
+}
+
+async function loadAccountProfile(identity) {
   if (!profile.hidden) void loadFeelings(identity);
   try {
     const { profile: details } = await accountRequest('profile', identity);
@@ -274,12 +279,33 @@ void initializeAccount(changeAccount, (message = 'Sign-in is temporarily unavail
   profileStorage.textContent = message;
 });
 
-async function request(path, active, options) {
-  const response = await fetch('/api/' + path, { ...options, signal: active.controller.signal });
+async function request(path, options) {
+  const response = await fetch('/api/' + path, options);
   const payload = await response.json();
   if (!response.ok || payload.message) throw new Error('Survey request failed');
   return payload;
 }
+
+function loadQuestionnaire(id) {
+  const cached = questionnaires.get(id);
+  if (cached && cached.expires > Date.now()) return cached.promise;
+
+  const promise = request('survey/' + id).then((survey) => {
+    const questions = survey.pages.flatMap((page) => page.questions);
+    if (!questions.length || !survey.survey_id || !survey.survey_mode ||
+      !questions.every(({ question }) => ['single_select_dropdown', 'number'].includes(question.type))) {
+      throw new Error('Unsupported survey');
+    }
+    return { survey, questions };
+  }).catch((error) => {
+    if (questionnaires.get(id)?.promise === promise) questionnaires.delete(id);
+    throw error;
+  });
+  questionnaires.set(id, { promise, expires: Date.now() + 5 * 60_000 });
+  return promise;
+}
+
+for (const { id } of assessments) void loadQuestionnaire(id).catch(() => {});
 
 function notice(message, role = 'status') {
   const node = element('p', message, 'notice');
@@ -299,12 +325,7 @@ async function open(assessment) {
   title.focus();
   panel.replaceChildren(notice('Loading questionnaire…'));
   try {
-    const survey = await request('survey/' + assessment.id, active);
-    const questions = survey.pages.flatMap((page) => page.questions);
-    if (!questions.length || !survey.survey_id || !survey.survey_mode ||
-      !questions.every(({ question }) => ['single_select_dropdown', 'number'].includes(question.type))) {
-      throw new Error('Unsupported survey');
-    }
+    const [{ survey, questions }] = await Promise.all([loadQuestionnaire(assessment.id), profileLoad]);
     if (session === active) renderSurvey(active, survey, questions);
   } catch {
     if (session === active) panel.replaceChildren(
@@ -334,11 +355,18 @@ function fieldFor(item, details) {
   } else {
     field.append(new Option('Choose an answer', '', true, true));
     for (const choice of question.choices) field.append(new Option(choice.text, choice.value));
-    if (id === 'gender' && details.gender) {
-      const gender = details.gender.toLowerCase();
-      const match = question.choices.find(({ text }) => text.trim().toLowerCase() === gender);
+    if ((id === 'gender' || id === 'region') && details[id]) {
+      const saved = details[id].trim().toLowerCase();
+      const match = question.choices.find(({ text }) => text.trim().toLowerCase() === saved);
       if (match) field.value = match.value;
     }
+  }
+  if (field.value) {
+    const hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = id;
+    hidden.value = field.value;
+    return hidden;
   }
   wrapper.append(caption, field);
   return wrapper;
@@ -348,7 +376,6 @@ function renderSurvey(active, survey, questions) {
   const started = performance.now();
   const form = document.createElement('form');
   const progress = document.createElement('progress');
-  progress.max = questions.length;
   progress.setAttribute('aria-label', 'Questions answered');
   const count = element('p', '', 'count');
   const status = notice('');
@@ -356,11 +383,14 @@ function renderSurvey(active, survey, questions) {
   submit.type = 'submit';
   const details = readProfile();
   const fields = questions.map((item) => fieldFor(item, details));
+  const visibleFields = fields.filter((field) => field.type !== 'hidden');
+  progress.max = visibleFields.length || 1;
+  progress.hidden = count.hidden = visibleFields.length === 0;
   form.append(...fields, status, submit);
   const answered = () => {
-    const complete = [...new FormData(form).values()].filter((value) => value !== '').length;
+    const complete = visibleFields.filter((field) => field.querySelector('input, select').value !== '').length;
     progress.value = complete;
-    count.textContent = complete + ' of ' + questions.length + ' answered';
+    count.textContent = complete + ' of ' + visibleFields.length + ' answered';
   };
   form.addEventListener('input', answered);
   answered();
@@ -373,7 +403,8 @@ function renderSurvey(active, survey, questions) {
     form.setAttribute('aria-busy', 'true');
     status.textContent = 'Calculating your result…';
     try {
-      const result = await request('results', active, {
+      const result = await request('results', {
+        signal: active.controller.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -392,6 +423,7 @@ function renderSurvey(active, survey, questions) {
 
   panel.replaceChildren(
     element('p', 'Answer based on how you’ve felt over the past week. When you submit, your answers are sent to the survey service to calculate a result.'),
+    ...(visibleFields.length < fields.length ? [element('p', 'Saved profile details will be included with your answers.')] : []),
     count, progress, form);
 }
 

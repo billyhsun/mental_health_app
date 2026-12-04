@@ -7,6 +7,9 @@ create table if not exists public.stillpoint_profiles (
   ethnicity text not null default '' check (char_length(ethnicity) <= 200)
 );
 
+alter table public.stillpoint_profiles
+  add column if not exists region text not null default '' check (region in ('', 'East', 'West', 'Other'));
+
 create table if not exists public.stillpoint_feelings (
   user_id text not null,
   day date not null,

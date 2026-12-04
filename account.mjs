@@ -27,6 +27,7 @@ export const accountPolicy = accountConfig.enabled ? [
 
 const moods = new Set(['anxiety_moderate', 'depression_moderate', 'stress_moderate', 'okay']);
 const genders = new Set(['', 'Male', 'Female', 'Other']);
+const regions = new Set(['', 'East', 'West', 'Other']);
 const ethnicities = new Set([
   '', 'Black', 'East Asian', 'Indigenous', 'Latino or Hispanic', 'Middle Eastern or North African',
   'Pacific Islander', 'South Asian', 'Southeast Asian', 'White', 'Mixed or multiple ethnicities',
@@ -82,7 +83,7 @@ export async function handleAccount(request, path, readJson) {
 
   if (path === '/api/account/profile') {
     if (request.method === 'GET') {
-      const rows = await database('stillpoint_profiles', { ...filter, select: 'age,gender,ethnicity', limit: 1 });
+      const rows = await database('stillpoint_profiles', { ...filter, select: 'age,gender,ethnicity,region', limit: 1 });
       return [200, { profile: rows[0] ?? null }];
     }
     if (request.method === 'DELETE') {
@@ -90,15 +91,18 @@ export async function handleAccount(request, path, readJson) {
       return [200, {}];
     }
     const data = await readJson(request);
-    const { age, gender, ethnicity } = data ?? {};
+    const { age, gender, ethnicity, region } = data ?? {};
     if (age !== null && (!Number.isInteger(age) || age < 16 || age > 120)) {
       return [400, { message: 'Enter a whole-number age between 16 and 120.' }];
     }
     if (!genders.has(gender) || !ethnicities.has(ethnicity)) {
       return [400, { message: 'Choose gender and ethnicity from the profile options.' }];
     }
+    if (region !== undefined && !regions.has(region)) {
+      return [400, { message: 'Choose a region from the profile options.' }];
+    }
     await database('stillpoint_profiles', { on_conflict: 'user_id' }, 'POST',
-      { user_id: id, age, gender, ethnicity });
+      { user_id: id, age, gender, ethnicity, region });
     return [200, {}];
   }
 

@@ -35,7 +35,9 @@ Stillpoint uses Clerk for login and Supabase Postgres for account data, like the
 
 When signed in, select how you feel and choose **Save today’s feeling**. Saving updates the entry for the current local calendar day. **Profile** shows up to 30 recent entries and allows each to be deleted. Age, gender, and ethnicity are editable account profile fields. Existing guest profiles stay available in their original browser when signed out. Account profiles and daily entries are scoped to the Clerk user ID.
 
-Compatible age and gender values can prefill questionnaire fields for review. The app sends questionnaire answers to the Cloud Run API as guest submissions. Saved feelings and profile ethnicity stay in account storage. Guests can continue using questionnaires and their browser profile without configuring accounts.
+Questionnaires reuse compatible age, gender, and region values from the profile and ask for any missing answers. The app sends those answers to the Cloud Run API as guest submissions. Saved feelings and profile ethnicity stay in account storage. Guests can continue using questionnaires and their browser profile without configuring accounts.
+
+For an existing database, run [the profile region migration](supabase/add-profile-region.sql) in Supabase before deploying a version with the region field. New databases can run the full setup SQL above.
 
 ## Android and iOS
 

@@ -19,15 +19,17 @@ const moods = [
 ] as const;
 type Mood = typeof moods[number];
 type Assessment = Exclude<Mood['id'], 'okay'>;
-type Profile = { age: number | null; gender: string; ethnicity: string };
+type Profile = { age: number | null; gender: string; ethnicity: string; region?: string };
 type Feeling = { day: string; mood: Mood['id'] };
 type Question = {
   question_id: string; question_text: string;
   question: { type: 'number' | 'single_select_dropdown'; min?: number; max?: number; choices?: { text: string; value: string }[] };
 };
 type Definition = { survey_id: string; survey_mode: string; pages: { questions: Question[] }[] };
+const questionnaires = new Map<Assessment, { promise: Promise<Definition>; expires: number }>();
 type Account = { accountId: string | null; getToken: () => Promise<string | null>; signOut?: () => Promise<unknown> };
 const genders = ['Male', 'Female', 'Other'];
+const regions = ['East', 'West', 'Other'];
 const ethnicities = [
   'Black', 'East Asian', 'Indigenous', 'Latino or Hispanic', 'Middle Eastern or North African',
   'Pacific Islander', 'South Asian', 'Southeast Asian', 'White', 'Mixed or multiple ethnicities',
@@ -57,6 +59,25 @@ async function request<T>(path: string, options: { token?: string; method?: stri
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Try again.';
+}
+
+function loadQuestionnaire(id: Assessment) {
+  const cached = questionnaires.get(id);
+  if (cached && cached.expires > Date.now()) return cached.promise;
+
+  const promise = request<Definition>('survey/' + id).then((definition) => {
+    const questions = definition.pages.flatMap((page) => page.questions);
+    if (!questions.length || !definition.survey_id || !definition.survey_mode ||
+      questions.some(({ question }) => !['number', 'single_select_dropdown'].includes(question.type))) {
+      throw new Error('This questionnaire could not be loaded.');
+    }
+    return definition;
+  }).catch((error) => {
+    if (questionnaires.get(id)?.promise === promise) questionnaires.delete(id);
+    throw error;
+  });
+  questionnaires.set(id, { promise, expires: Date.now() + 5 * 60_000 });
+  return promise;
 }
 
 function Button({ label, onPress, secondary, disabled }: { label: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
@@ -192,46 +213,47 @@ function Questionnaire({ id, profile }: { id: Assessment; profile: Profile | nul
   const [started, setStarted] = useState(0);
   const assessment = moods.find((mood) => mood.id === id)!;
   const questions = survey?.pages.flatMap((page) => page.questions) ?? [];
+  const savedAnswers = new Map<string, string>();
+  for (const { question_id: key, question } of questions) {
+    if (key === 'age' && question.type === 'number' && profile?.age != null &&
+      Number.isInteger(profile.age) && profile.age >= (question.min ?? 0) &&
+      profile.age <= (question.max ?? Infinity)) {
+      savedAnswers.set(key, String(profile.age));
+    }
+    if (key === 'gender' || key === 'region') {
+      const value = profile?.[key]?.trim().toLowerCase();
+      const choice = question.choices?.find(({ text }) => text.trim().toLowerCase() === value);
+      if (choice) savedAnswers.set(key, choice.value);
+    }
+  }
 
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
     setStatus('');
-    request<Definition>('survey/' + id, { signal: controller.signal }).then((definition) => {
-      if (controller.signal.aborted) return;
-      const all = definition.pages.flatMap((page) => page.questions);
-      if (!all.length || all.some(({ question }) => !['number', 'single_select_dropdown'].includes(question.type))) {
-        throw new Error('This questionnaire could not be loaded.');
-      }
-      const initial: Record<string, string> = {};
-      for (const { question_id, question } of all) {
-        if (question_id === 'age' && profile?.age != null &&
-            profile.age >= (question.min ?? 0) && profile.age <= (question.max ?? Infinity)) initial.age = String(profile.age);
-        if (question_id === 'gender' && profile?.gender) {
-          const choice = question.choices?.find(({ text }) => text.toLowerCase() === profile.gender.toLowerCase());
-          if (choice) initial.gender = choice.value;
-        }
-      }
-      setAnswers(initial);
+    loadQuestionnaire(id).then((definition) => {
+      if (!active) return;
       setSurvey(definition);
       setStarted(Date.now());
-    }).catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
-    return () => controller.abort();
-  }, [id, retry, profile]);
+    }).catch((error) => { if (active) setStatus(message(error)); });
+    return () => { active = false; };
+  }, [id, retry]);
 
   async function submit() {
     if (!survey || busy) return;
+    const entries: [string, string][] = [];
     for (const { question_id, question, question_text } of questions) {
-      const value = answers[question_id]?.trim();
+      const value = savedAnswers.get(question_id) ?? answers[question_id]?.trim();
       if (!value || (question.type === 'number' && (!/^\d+$/.test(value) ||
           Number(value) < (question.min ?? 0) || Number(value) > (question.max ?? Infinity)))) {
         setStatus('Enter a valid answer for “' + question_text + '”.');
         return;
       }
+      entries.push([question_id, value]);
     }
     setBusy(true);
     setStatus('');
     try {
-      const data = Object.fromEntries(questions.map(({ question_id }) => [question_id, answers[question_id].trim()]));
+      const data = Object.fromEntries(entries);
       const { positive } = await request<{ positive: number }>('results', {
         method: 'POST', data: { survey: survey.survey_id, mode: survey.survey_mode, data, duration: (Date.now() - started) / 1000 },
       });
@@ -252,7 +274,8 @@ function Questionnaire({ id, profile }: { id: Assessment; profile: Profile | nul
       <Text style={styles.body}>If these feelings affect your daily life, consider discussing them with a qualified healthcare professional.</Text>
     </View> : survey ? <>
       <Text style={styles.body}>Answer based on how you felt over the past week. Submitting sends your answers to the survey service.</Text>
-      {questions.map(({ question_id, question_text, question }) =>
+      {savedAnswers.size > 0 && <Text style={styles.body}>Saved profile details will be included with your answers.</Text>}
+      {questions.filter(({ question_id }) => !savedAnswers.has(question_id)).map(({ question_id, question_text, question }) =>
         question.type === 'number' ? <Input key={question_id} label={question_text} kind="number" value={answers[question_id] ?? ''}
           onChange={(value) => setAnswers((previous) => ({ ...previous, [question_id]: value }))} />
         : <View key={question_id} style={styles.card}>
@@ -273,13 +296,20 @@ function Questionnaire({ id, profile }: { id: Assessment; profile: Profile | nul
 function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) {
   const [screen, setScreen] = useState<'home' | 'profile' | Assessment>('home');
   const [mood, setMood] = useState<Mood>();
-  const [savedProfile, setSavedProfile] = useState<Profile | null>(null);
-  const [profile, setProfile] = useState({ age: '', gender: '', ethnicity: '' });
+  const [savedProfile, setSavedProfile] = useState<Profile | null>();
+  const [profile, setProfile] = useState({ age: '', gender: '', ethnicity: '', region: '' });
   const [feelings, setFeelings] = useState<Feeling[]>([]);
   const [profileReady, setProfileReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const { accountId, getToken } = account;
+
+  useEffect(() => {
+    if (screen !== 'home') return;
+    for (const { id } of moods) {
+      if (id !== 'okay') void loadQuestionnaire(id).catch(() => {});
+    }
+  }, [screen]);
 
   function go(next: typeof screen) {
     setScreen(next);
@@ -302,26 +332,35 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
   }
 
   useEffect(() => {
-    if (!accountId || screen !== 'profile') return;
+    if (!accountId) return;
     const controller = new AbortController();
-    setProfileReady(false);
-    void Promise.all([
-      privateRequest<{ profile: Profile | null }>('profile', 'GET', undefined, controller.signal),
-      privateRequest<{ feelings: Feeling[] }>('feelings', 'GET', undefined, controller.signal),
-    ]).then(([details, history]) => {
+    void privateRequest<{ profile: Profile | null }>('profile', 'GET', undefined, controller.signal).then((details) => {
       if (controller.signal.aborted) return;
       setSavedProfile(details.profile);
       const savedAge = details.profile?.age;
       const age = savedAge != null && savedAge >= 16 && savedAge <= 120 ? String(savedAge) : '';
       const gender = matchingOption(details.profile?.gender, genders);
       const ethnicity = matchingOption(details.profile?.ethnicity, ethnicities);
-      setProfile({ age, gender, ethnicity });
+      const region = matchingOption(details.profile?.region, regions);
+      setProfile({ age, gender, ethnicity, region });
       if ((savedAge != null && !age) || (details.profile?.gender && !gender) || (details.profile?.ethnicity && !ethnicity)) {
         setStatus('Review your profile before saving. Some older values fall outside the available options.');
       }
-      setFeelings(history.feelings);
       setProfileReady(true);
-    }).catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      setSavedProfile(null);
+      setStatus(message(error));
+    });
+    return () => controller.abort();
+  }, [accountId, getToken]);
+
+  useEffect(() => {
+    if (!accountId || screen !== 'profile') return;
+    const controller = new AbortController();
+    void privateRequest<{ feelings: Feeling[] }>('feelings', 'GET', undefined, controller.signal)
+      .then((history) => { if (!controller.signal.aborted) setFeelings(history.feelings); })
+      .catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
     return () => controller.abort();
   }, [screen, accountId, getToken]);
 
@@ -339,7 +378,7 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
       if (age && (!/^\d+$/.test(age) || Number(age) < 16 || Number(age) > 120)) {
         throw new Error('Enter a whole-number age between 16 and 120.');
       }
-      const data = { age: age ? Number(age) : null, gender: profile.gender, ethnicity: profile.ethnicity };
+      const data = { age: age ? Number(age) : null, gender: profile.gender, ethnicity: profile.ethnicity, region: profile.region };
       await privateRequest('profile', 'PUT', data);
       setSavedProfile(data);
       setStatus('Profile saved.');
@@ -385,6 +424,7 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
             <Input label="Age (16–120)" kind="number" value={profile.age} onChange={(age) => setProfile({ ...profile, age })} />
             <ProfileSelect label="Gender" value={profile.gender} options={genders} onChange={(gender) => setProfile({ ...profile, gender })} />
             <ProfileSelect label="Ethnicity" value={profile.ethnicity} options={ethnicities} onChange={(ethnicity) => setProfile({ ...profile, ethnicity })} />
+            <ProfileSelect label="Region" value={profile.region} options={regions} onChange={(region) => setProfile({ ...profile, region })} />
             <Button label="Save profile" onPress={saveProfile} disabled={busy} />
           </View>}
           {!profileReady && !status && <ActivityIndicator />}
@@ -404,7 +444,8 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
           <Button secondary label="Sign out" disabled={busy} onPress={() => { void action(async () => { await account.signOut?.(); }); }} />
         </>}
         <Status text={status} />
-      </> : <Questionnaire key={screen} id={screen} profile={savedProfile} />}
+      </> : accountId && savedProfile === undefined ? <ActivityIndicator />
+        : <Questionnaire key={screen} id={screen} profile={savedProfile ?? null} />}
     </ScrollView>
   </SafeAreaView>;
 }
