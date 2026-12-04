@@ -39,6 +39,12 @@ Questionnaires reuse compatible age, gender, and region values from the profile 
 
 For an existing database, run [the profile region migration](supabase/add-profile-region.sql) in Supabase before deploying a version with the region field. New databases can run the full setup SQL above.
 
+## Web display ads
+
+Set `ADSENSE_PUBLISHER_ID` to your `ca-pub-…` publisher ID and `ADSENSE_DISPLAY_SLOT_ID` to the numeric ID of a responsive display ad unit. Add both to Vercel’s Production environment and redeploy. A valid publisher ID enables `/ads.txt` and the AdSense verification meta tag. Both values enable one manual display ad below the homepage questionnaire list.
+
+Add the Stillpoint domain to AdSense for review. Keep Auto ads off for this site to retain the single homepage placement. Configure any required consent messages for the regions you serve in AdSense’s Privacy & messaging settings. The app requests non-personalized ads and does not send profile or questionnaire values as ad parameters.
+
 ## Android and iOS
 
 The Expo app lives in [apps/mobile](apps/mobile). It uses the deployed Stillpoint API to score questionnaires and reads and writes the same signed-in profile and feelings history as the web app.

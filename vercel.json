@@ -6,6 +6,7 @@
     { "source": "/styles.css", "destination": "/api/index?__stillpoint_path=/styles.css" },
     { "source": "/app.js", "destination": "/api/index?__stillpoint_path=/app.js" },
     { "source": "/account.js", "destination": "/api/index?__stillpoint_path=/account.js" },
+    { "source": "/ads.txt", "destination": "/api/index?__stillpoint_path=/ads.txt" },
     { "source": "/favicon.png", "destination": "/api/index?__stillpoint_path=/favicon.png" },
     { "source": "/apple-touch-icon.png", "destination": "/api/index?__stillpoint_path=/apple-touch-icon.png" },
     { "source": "/api/account/:path*", "destination": "/api/index?__stillpoint_path=/api/account/:path*" },

@@ -6,6 +6,9 @@ const assessments = [
   { id: 'stress_moderate', title: 'Stress', icon: '✳', tone: 'peach', description: 'Consider tension, irritability, and how hard it has been to unwind.' },
 ];
 const home = document.querySelector('#home');
+const displayAd = home.querySelector('.display-ad');
+let adScript;
+let adRequested = false;
 const flow = document.querySelector('#flow');
 const title = document.querySelector('#flow-title');
 const panel = document.querySelector('#panel');
@@ -254,6 +257,33 @@ async function loadAccountProfile(identity) {
   }
 }
 
+function showDisplayAd() {
+  if (!displayAd || adRequested) return;
+  const unit = displayAd.querySelector('.adsbygoogle');
+  if (!adScript) {
+    adScript = document.createElement('script');
+    adScript.async = true;
+    adScript.crossOrigin = 'anonymous';
+    adScript.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + unit.dataset.adClient;
+    adScript.addEventListener('load', () => {
+      adScript.dataset.loaded = 'true';
+      if (!home.hidden) showDisplayAd();
+    });
+    document.head.append(adScript);
+    return;
+  }
+  if (adScript.dataset.loaded !== 'true') return;
+  displayAd.hidden = false;
+  adRequested = true;
+  try {
+    const queue = window.adsbygoogle ??= [];
+    queue.requestNonPersonalizedAds = 1;
+    queue.push({});
+  } catch {
+    displayAd.hidden = true;
+  }
+}
+
 function showHomeRoute() {
   session?.controller.abort();
   session = undefined;
@@ -262,6 +292,7 @@ function showHomeRoute() {
   const showProfile = location.hash === '#profile';
   profile.hidden = !showProfile;
   home.hidden = showProfile;
+  if (!showProfile) showDisplayAd();
   if (showProfile) {
     loadProfileForm();
     if (accountSession) void loadFeelings(accountSession);

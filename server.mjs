@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { accountPolicy, handleAccount } from './account.mjs';
@@ -11,23 +12,52 @@ const surveys = new Map([
   ['stress_moderate', ['dass', 'stress']],
 ]);
 const assets = new Map([
-  ['/', ['index.html', 'text/html']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/account.js', ['account.js', 'text/javascript']],
   ['/favicon.png', ['favicon.png', 'image/png']],
   ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
 ]);
+const publisher = /^ca-pub-\d{16}$/.test(process.env.ADSENSE_PUBLISHER_ID ?? '') ? process.env.ADSENSE_PUBLISHER_ID : '';
+const slot = /^\d+$/.test(process.env.ADSENSE_DISPLAY_SLOT_ID ?? '') ? process.env.ADSENSE_DISPLAY_SLOT_ID : '';
+const basePolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const headers = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': ["default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", accountPolicy].filter(Boolean).join('; '),
+  'Content-Security-Policy': [basePolicy, accountPolicy].filter(Boolean).join('; '),
 };
 
-function send(response, status, body, type = 'application/json') {
+function send(response, status, body, type = 'application/json', extraHeaders = {}) {
   const contentType = type.startsWith('image/') ? type : type + '; charset=utf-8';
-  response.writeHead(status, { ...headers, 'Content-Type': contentType });
+  response.writeHead(status, { ...headers, 'Content-Type': contentType, ...extraHeaders });
   response.end(body);
+}
+
+async function sendHome(response) {
+  let html = await readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  html = html.replace('<!-- ADSENSE_ACCOUNT -->', publisher
+    ? '<meta name="google-adsense-account" content="' + publisher + '">' : '');
+  if (!publisher || !slot) {
+    return send(response, 200, html.replace('<!-- DISPLAY_AD -->', ''), 'text/html');
+  }
+
+  const nonce = randomBytes(16).toString('base64');
+  const policy = [
+    basePolicy,
+    "script-src 'nonce-" + nonce + "' 'strict-dynamic' 'unsafe-inline' 'unsafe-eval' https: http:",
+    "style-src 'self' 'unsafe-inline' https:",
+    "img-src 'self' data: https:",
+    "font-src 'self' data: https:",
+    "frame-src 'self' https:",
+    "connect-src 'self' https:",
+    "worker-src 'self' blob:",
+  ].join('; ');
+  html = html.replace('src="/app.js"', 'src="/app.js" nonce="' + nonce + '"')
+    .replace('<!-- DISPLAY_AD -->',
+      '<aside class="display-ad" aria-label="Advertisement" hidden>' +
+      '<ins class="adsbygoogle" data-ad-client="' + publisher + '" data-ad-slot="' + slot +
+      '" data-ad-format="auto" data-full-width-responsive="true"></ins></aside>');
+  return send(response, 200, html, 'text/html', { 'Content-Security-Policy': policy });
 }
 
 class RequestError extends Error {
@@ -89,9 +119,14 @@ export async function handleRequest(request, response, route) {
       const [status, payload] = await handleAccount(request, path, readJson);
       return send(response, status, JSON.stringify(payload));
     }
+    if (request.method === 'GET' && path === '/') return await sendHome(response);
+    if (request.method === 'GET' && path === '/ads.txt' && publisher) {
+      return send(response, 200, 'google.com, ' + publisher.slice(3) + ', DIRECT, f08c47fec0942fa0\n', 'text/plain');
+    }
     if (request.method === 'GET' && assets.has(path)) {
       const [file, type] = assets.get(path);
-      return send(response, 200, await readFile(new URL('./public/' + file, import.meta.url)), type);
+      const asset = new URL('./public/' + file, import.meta.url);
+      return send(response, 200, await readFile(asset), type);
     }
     const survey = path.slice('/api/survey/'.length);
     if (request.method === 'GET' && path.startsWith('/api/survey/') && surveys.has(survey)) {
