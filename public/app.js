@@ -314,7 +314,7 @@ function showHomeRoute() {
 
 window.addEventListener('hashchange', showHomeRoute);
 showHomeRoute();
-void initializeAccount(changeAccount, (message = 'Sign-in is temporarily unavailable.') => {
+const accountReady = initializeAccount(changeAccount, (message = 'Sign-in is temporarily unavailable.') => {
   profileStorage.textContent = message;
 });
 
@@ -365,7 +365,10 @@ async function open(assessment) {
   title.focus();
   panel.replaceChildren(notice('Loading questionnaire…'));
   try {
-    const [{ survey, questions }] = await Promise.all([loadQuestionnaire(assessment.id), profileLoad]);
+    const [{ survey, questions }] = await Promise.all([
+      loadQuestionnaire(assessment.id),
+      accountReady.then(() => profileLoad),
+    ]);
     if (session === active) renderSurvey(active, survey, questions);
   } catch {
     if (session === active) panel.replaceChildren(
