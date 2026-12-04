@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Find a mental health questionnaire based on how you’re feeling today.">
+  <title>Stillpoint · Mental health questionnaires</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/"><span aria-hidden="true">✳</span> Stillpoint</a>
+    <nav aria-label="Main navigation">
+      <a href="/#questionnaires">Questionnaires</a><a href="/#profile">Profile</a>
+      <button id="account-button" class="account-button" type="button" hidden>Sign in</button>
+    </nav>
+  </header>
+  <main id="main">
+    <div id="home">
+      <section class="hero">
+        <div class="hero-copy">
+          <h1 id="mood-title">How are you feeling today?</h1>
+          <p>Choose what feels closest to get a questionnaire suggestion.</p>
+          <div class="moods" role="group" aria-labelledby="mood-title">
+            <button type="button" data-mood="anxiety_moderate" aria-pressed="false">Worried or anxious</button>
+            <button type="button" data-mood="depression_moderate" aria-pressed="false">Low or down</button>
+            <button type="button" data-mood="stress_moderate" aria-pressed="false">Stressed or overwhelmed</button>
+            <button type="button" data-mood="okay" aria-pressed="false">Doing okay or unsure</button>
+          </div>
+          <div id="daily-actions" class="daily-actions" hidden>
+            <button id="save-feeling" class="button" type="button" disabled>Save today’s feeling</button>
+            <p id="daily-status" class="notice" role="status"></p>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </section>
+      <section id="questionnaires" aria-labelledby="questionnaires-title">
+        <h2 id="questionnaires-title" tabindex="-1">Questionnaires</h2>
+        <p id="suggestion" role="status"></p>
+        <div class="cards" id="cards"></div>
+      </section>
+    </div>
+    <section id="profile" class="flow" hidden aria-labelledby="profile-title">
+      <h1 id="profile-title" tabindex="-1">Your profile</h1>
+      <p id="profile-storage">Guest profile details are saved in this browser.</p>
+      <p>Matching age and gender values can prefill questionnaire answers for you to review before submitting.</p>
+      <form id="profile-form">
+        <div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" min="0" max="130" step="1"></div>
+        <div class="field"><label for="profile-gender">Gender</label><input id="profile-gender" name="gender" type="text" maxlength="100"></div>
+        <div class="field"><label for="profile-ethnicity">Ethnicity</label><input id="profile-ethnicity" name="ethnicity" type="text" maxlength="200"></div>
+        <div class="actions">
+          <button class="button" type="submit">Save profile</button>
+          <button id="clear-profile" class="button secondary" type="button">Clear profile</button>
+        </div>
+        <p id="profile-status" class="notice" role="status"></p>
+      </form>
+      <section id="feeling-history" aria-labelledby="history-title" hidden>
+        <h2 id="history-title">Daily feelings</h2>
+        <p>Up to 30 recent entries. <a href="/">Log how you feel today</a>.</p>
+        <p id="history-status" class="notice" role="status"></p>
+        <ul id="history-list"></ul>
+      </section>
+    </section>
+    <section id="flow" class="flow" hidden aria-labelledby="flow-title">
+      <a href="/#questionnaires">All questionnaires</a>
+      <h1 id="flow-title" tabindex="-1"></h1>
+      <div id="panel"></div>
+    </section>
+  </main>
+  <footer>Stillpoint offers model-based screening for self-reflection. A qualified healthcare professional can provide a diagnosis.</footer>
+</body>
+</html>

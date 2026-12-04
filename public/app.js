@@ -1,0 +1,404 @@
+import { accountRequest, initializeAccount } from './account.js';
+
+const assessments = [
+  { id: 'anxiety_moderate', title: 'Anxiety', icon: '≈', tone: 'sage', description: 'Reflect on worry, fear, and physical signs of anxiety.' },
+  { id: 'depression_moderate', title: 'Depression symptoms', icon: '◐', tone: 'lilac', description: 'Check in on low mood, motivation, and enjoyment.' },
+  { id: 'stress_moderate', title: 'Stress', icon: '✳', tone: 'peach', description: 'Consider tension, irritability, and how hard it has been to unwind.' },
+];
+const home = document.querySelector('#home');
+const flow = document.querySelector('#flow');
+const title = document.querySelector('#flow-title');
+const panel = document.querySelector('#panel');
+const profile = document.querySelector('#profile');
+const profileForm = document.querySelector('#profile-form');
+const profileStatus = document.querySelector('#profile-status');
+const profileKey = 'stillpoint-profile';
+let session;
+let accountSession = null;
+let accountProfile = {};
+let chosenMood = '';
+const profileStorage = document.querySelector('#profile-storage');
+const historySection = document.querySelector('#feeling-history');
+const historyList = document.querySelector('#history-list');
+const historyStatus = document.querySelector('#history-status');
+const dailyActions = document.querySelector('#daily-actions');
+const dailyStatus = document.querySelector('#daily-status');
+const saveFeeling = document.querySelector('#save-feeling');
+
+function element(tag, content, className) {
+  const node = document.createElement(tag);
+  node.textContent = content;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, action) {
+  const node = element('button', label, 'button');
+  node.type = 'button';
+  node.addEventListener('click', action);
+  return node;
+}
+
+const cards = new Map(assessments.map((assessment) => {
+  const card = element('article', '', 'card ' + assessment.tone);
+  const icon = element('span', assessment.icon, 'icon');
+  icon.setAttribute('aria-hidden', 'true');
+  card.append(icon, element('h3', assessment.title), element('p', assessment.description),
+    button('Start questionnaire', () => open(assessment)));
+  document.querySelector('#cards').append(card);
+  return [assessment.id, card];
+}));
+
+const moods = document.querySelectorAll('[data-mood]');
+for (const mood of moods) {
+  mood.addEventListener('click', () => {
+    chosenMood = mood.dataset.mood;
+    dailyStatus.textContent = '';
+    saveFeeling.disabled = !accountSession || savingFeeling;
+    for (const option of moods) option.setAttribute('aria-pressed', String(option === mood));
+    const selected = assessments.find(({ id }) => id === mood.dataset.mood);
+    const ordered = selected ? [selected, ...assessments.filter((item) => item !== selected)] : assessments;
+    for (const assessment of ordered) {
+      const card = cards.get(assessment.id);
+      card.classList.toggle('recommended', assessment === selected);
+      document.querySelector('#cards').append(card);
+    }
+    document.querySelector('#suggestion').textContent = selected
+      ? 'Suggested for you: ' + selected.title
+      : 'Choose any questionnaire you’d like to explore.';
+    if (!accountSession) document.querySelector('#questionnaires-title').focus();
+  });
+}
+
+function readProfile() {
+  if (accountSession) return accountProfile;
+  try {
+    return JSON.parse(localStorage.getItem(profileKey)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function loadProfileForm() {
+  const details = readProfile();
+  for (const name of ['age', 'gender', 'ethnicity']) {
+    profileForm.elements.namedItem(name).value = details[name] ?? '';
+  }
+  profileStatus.textContent = '';
+}
+
+function setProfileBusy(busy) {
+  for (const control of profileForm.elements) control.disabled = busy;
+}
+
+profileForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const details = Object.fromEntries(new FormData(profileForm));
+  for (const name of ['gender', 'ethnicity']) details[name] = details[name].trim();
+  const identity = accountSession;
+  setProfileBusy(true);
+  try {
+    if (identity) {
+      details.age = details.age === '' ? null : Number(details.age);
+      await accountRequest('profile', identity, 'PUT', details);
+      if (accountSession !== identity) return;
+      accountProfile = details;
+    } else {
+      localStorage.setItem(profileKey, JSON.stringify(details));
+    }
+    loadProfileForm();
+    profileStatus.textContent = identity ? 'Profile saved to your account.' : 'Profile saved in this browser.';
+  } catch {
+    if (accountSession === identity) profileStatus.textContent = 'Couldn’t save your profile. Try again.';
+  } finally {
+    if (accountSession === identity) setProfileBusy(false);
+  }
+});
+
+document.querySelector('#clear-profile').addEventListener('click', async () => {
+  const identity = accountSession;
+  setProfileBusy(true);
+  try {
+    if (identity) {
+      await accountRequest('profile', identity, 'DELETE');
+      if (accountSession !== identity) return;
+      accountProfile = {};
+    } else {
+      localStorage.removeItem(profileKey);
+    }
+    loadProfileForm();
+    profileStatus.textContent = 'Profile cleared.';
+  } catch {
+    if (accountSession === identity) profileStatus.textContent = 'Couldn’t clear your profile. Try again.';
+  } finally {
+    if (accountSession === identity) setProfileBusy(false);
+  }
+});
+
+function localDay() {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, '0')).join('-');
+}
+
+const moodLabels = new Map([...moods].map((mood) => [mood.dataset.mood, mood.textContent]));
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+let historyRevision = 0;
+let savingFeeling = false;
+
+async function loadFeelings(identity) {
+  const revision = ++historyRevision;
+  historyStatus.textContent = 'Loading feelings…';
+  try {
+    const { feelings } = await accountRequest('feelings', identity);
+    if (accountSession !== identity || revision !== historyRevision) return;
+    historyList.replaceChildren(...feelings.map(({ day, mood }) => {
+      const row = element('li', '');
+      const date = element('time', dayFormat.format(new Date(day)));
+      date.dateTime = day;
+      const remove = element('button', 'Delete', 'account-button');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Delete feeling for ' + date.textContent);
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+          await accountRequest('feelings', identity, 'DELETE', { day });
+          if (accountSession === identity) await loadFeelings(identity);
+        } catch {
+          if (accountSession === identity) historyStatus.textContent = 'Couldn’t delete this entry. Try again.';
+        } finally {
+          remove.disabled = false;
+        }
+      });
+      row.append(date, element('span', moodLabels.get(mood) ?? mood), remove);
+      return row;
+    }));
+    historyStatus.textContent = feelings.length ? '' : 'Your saved feelings will appear here.';
+  } catch {
+    if (accountSession === identity && revision === historyRevision) {
+      historyStatus.textContent = 'Couldn’t load daily feelings. Reopen Profile to try again.';
+    }
+  }
+}
+
+saveFeeling.addEventListener('click', async () => {
+  const identity = accountSession;
+  if (!identity || !chosenMood || savingFeeling) return;
+  savingFeeling = true;
+  saveFeeling.disabled = true;
+  dailyStatus.textContent = 'Saving today’s feeling…';
+  try {
+    await accountRequest('feelings', identity, 'PUT', { day: localDay(), mood: chosenMood });
+    if (accountSession === identity) {
+      dailyStatus.textContent = 'Saved to your daily feelings.';
+      if (!profile.hidden) await loadFeelings(identity);
+    }
+  } catch {
+    if (accountSession === identity) dailyStatus.textContent = 'Couldn’t save today’s feeling. Try again.';
+  } finally {
+    if (accountSession === identity) {
+      savingFeeling = false;
+      saveFeeling.disabled = !chosenMood;
+    }
+  }
+});
+
+async function changeAccount(identity) {
+  const wasSignedIn = Boolean(accountSession);
+  accountSession = identity;
+  accountProfile = {};
+  historyList.replaceChildren();
+  historyStatus.textContent = '';
+  dailyStatus.textContent = '';
+  savingFeeling = false;
+  if (wasSignedIn) {
+    if (session) showHomeRoute();
+    chosenMood = '';
+    for (const mood of moods) mood.setAttribute('aria-pressed', 'false');
+    document.querySelector('#suggestion').textContent = '';
+    for (const card of cards.values()) {
+      card.classList.remove('recommended');
+      document.querySelector('#cards').append(card);
+    }
+  }
+  dailyActions.hidden = !identity;
+  saveFeeling.disabled = !chosenMood || !identity;
+  historySection.hidden = !identity;
+  profileStorage.textContent = identity
+    ? 'Optional profile details are saved to your account.'
+    : 'Guest profile details are saved in this browser. Sign in to save a profile and track your daily feelings.';
+  loadProfileForm();
+  setProfileBusy(Boolean(identity));
+  if (!identity) return;
+  if (!profile.hidden) void loadFeelings(identity);
+  try {
+    const { profile: details } = await accountRequest('profile', identity);
+    if (accountSession !== identity) return;
+    accountProfile = details ?? {};
+    loadProfileForm();
+    setProfileBusy(false);
+  } catch {
+    if (accountSession === identity) profileStatus.textContent = 'Couldn’t load your account profile. Reload to try again.';
+  }
+}
+
+function showHomeRoute() {
+  session?.controller.abort();
+  session = undefined;
+  panel.replaceChildren();
+  flow.hidden = true;
+  const showProfile = location.hash === '#profile';
+  profile.hidden = !showProfile;
+  home.hidden = showProfile;
+  if (showProfile) {
+    loadProfileForm();
+    if (accountSession) void loadFeelings(accountSession);
+    document.querySelector('#profile-title').focus();
+  } else if (location.hash === '#questionnaires') {
+    const heading = document.querySelector('#questionnaires-title');
+    heading.focus();
+    heading.scrollIntoView();
+  }
+}
+
+window.addEventListener('hashchange', showHomeRoute);
+showHomeRoute();
+void initializeAccount(changeAccount, () => {
+  profileStorage.textContent = 'Sign-in is temporarily unavailable.';
+});
+
+async function request(path, active, options) {
+  const response = await fetch('/api/' + path, { ...options, signal: active.controller.signal });
+  const payload = await response.json();
+  if (!response.ok || payload.message) throw new Error('Survey request failed');
+  return payload;
+}
+
+function notice(message, role = 'status') {
+  const node = element('p', message, 'notice');
+  node.setAttribute('role', role);
+  return node;
+}
+
+async function open(assessment) {
+  session?.controller.abort();
+  const active = { controller: new AbortController(), assessment };
+  session = active;
+  home.hidden = true;
+  flow.hidden = false;
+  profile.hidden = true;
+  title.textContent = assessment.title + ' questionnaire';
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  title.focus();
+  panel.replaceChildren(notice('Loading questionnaire…'));
+  try {
+    const survey = await request('survey/' + assessment.id, active);
+    const questions = survey.pages.flatMap((page) => page.questions);
+    if (!questions.length || !survey.survey_id || !survey.survey_mode ||
+      !questions.every(({ question }) => ['single_select_dropdown', 'number'].includes(question.type))) {
+      throw new Error('Unsupported survey');
+    }
+    if (session === active) renderSurvey(active, survey, questions);
+  } catch {
+    if (session === active) panel.replaceChildren(
+      notice('We couldn’t load this questionnaire. Please try again.', 'alert'),
+      button('Try again', () => open(assessment)));
+  }
+}
+
+function fieldFor(item, details) {
+  const { question_id: id, question_text: label, question } = item;
+  const wrapper = element('div', '', 'field');
+  const caption = element('label', label);
+  caption.htmlFor = 'field-' + id;
+  const field = document.createElement(question.type === 'number' ? 'input' : 'select');
+  field.id = caption.htmlFor;
+  field.name = id;
+  field.required = true;
+  if (question.type === 'number') {
+    field.type = 'number';
+    field.min = question.min;
+    field.max = question.max;
+    field.step = question.step;
+    if (id === 'age' && details.age) {
+      field.value = details.age;
+      if (!field.validity.valid) field.value = '';
+    }
+  } else {
+    field.append(new Option('Choose an answer', '', true, true));
+    for (const choice of question.choices) field.append(new Option(choice.text, choice.value));
+    if (id === 'gender' && details.gender) {
+      const gender = details.gender.toLowerCase();
+      const match = question.choices.find(({ text }) => text.trim().toLowerCase() === gender);
+      if (match) field.value = match.value;
+    }
+  }
+  wrapper.append(caption, field);
+  return wrapper;
+}
+
+function renderSurvey(active, survey, questions) {
+  const started = performance.now();
+  const form = document.createElement('form');
+  const progress = document.createElement('progress');
+  progress.max = questions.length;
+  progress.setAttribute('aria-label', 'Questions answered');
+  const count = element('p', '', 'count');
+  const status = notice('');
+  const submit = element('button', 'See my result', 'button');
+  submit.type = 'submit';
+  const details = readProfile();
+  const fields = questions.map((item) => fieldFor(item, details));
+  form.append(...fields, status, submit);
+  const answered = () => {
+    const complete = [...new FormData(form).values()].filter((value) => value !== '').length;
+    progress.value = complete;
+    count.textContent = complete + ' of ' + questions.length + ' answered';
+  };
+  form.addEventListener('input', answered);
+  answered();
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = Object.fromEntries(new FormData(form));
+    submit.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    status.textContent = 'Calculating your result…';
+    try {
+      const result = await request('results', active, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          survey: survey.survey_id, mode: survey.survey_mode, data,
+          duration: (performance.now() - started) / 1000,
+        }),
+      });
+      if (session === active) renderResult(active.assessment, result);
+    } catch {
+      if (session === active) status.textContent = 'We couldn’t calculate your result. Your answers are still here. Please try again.';
+    } finally {
+      submit.disabled = false;
+      form.removeAttribute('aria-busy');
+    }
+  });
+
+  panel.replaceChildren(
+    element('p', 'Answer based on how you’ve felt over the past week. When you submit, your answers are sent to the survey service to calculate a result.'),
+    count, progress, form);
+}
+
+function renderResult(assessment, result) {
+  if (!Number.isFinite(result.positive) || result.positive < 0 || result.positive > 1) {
+    throw new Error('Unexpected model result');
+  }
+  const label = 'Model likelihood of moderate ' + assessment.title.toLowerCase();
+  const value = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(result.positive);
+  const summary = element('div', '', 'result');
+  summary.append(element('p', label), element('strong', value));
+  title.textContent = assessment.title + ' result';
+  panel.replaceChildren(summary, element('p', 'Use this result as a starting point for reflection. If these feelings are affecting your daily life, consider discussing them with a qualified healthcare professional.'),
+    button('Retake questionnaire', () => open(assessment)));
+  title.focus();
+  flow.scrollIntoView();
+}

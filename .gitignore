@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.expo/
+apps/mobile/dist/
+apps/mobile/android/
+apps/mobile/ios/
+apps/mobile/credentials.json
+*.jks
+*.p12
+*.mobileprovision

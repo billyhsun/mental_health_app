@@ -1,0 +1,117 @@
+const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
+const secretKey = process.env.CLERK_SECRET_KEY;
+const jwtKey = process.env.CLERK_JWT_KEY?.replaceAll('\\n', '\n');
+const appOrigin = new URL(process.env.APP_ORIGIN ?? 'http://127.0.0.1:' + (process.env.PORT ?? 3000)).origin;
+const allowNativeSessions = process.env.CLERK_ALLOW_NATIVE_SESSIONS === 'true';
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_SECRET_KEY;
+const keyPayload = /^pk_(?:test|live)_([\w+/=-]+)$/.exec(publishableKey ?? '')?.[1];
+const clerkHost = keyPayload && /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\$$/i.exec(Buffer.from(keyPayload, 'base64').toString())?.[1];
+const issuer = clerkHost ? 'https://' + clerkHost : null;
+
+export const accountConfig = {
+  enabled: Boolean(issuer && (secretKey || jwtKey) && supabaseUrl && supabaseKey),
+  publishableKey,
+  issuer,
+};
+
+export const accountPolicy = accountConfig.enabled ? [
+  "script-src 'self' " + issuer + ' https://challenges.cloudflare.com https://*.protect.clerk.com',
+  "connect-src 'self' " + issuer + ' https://img.clerk.com https://*.clerk-telemetry.com https://clerk-telemetry.com https://challenges.cloudflare.com https://*.protect.clerk.com:*',
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https://img.clerk.com",
+  "font-src 'self' data:",
+  "worker-src 'self' blob:",
+  "frame-src 'self' " + issuer + ' https://challenges.cloudflare.com https://*.protect.clerk.com',
+].join('; ') : '';
+
+const moods = new Set(['anxiety_moderate', 'depression_moderate', 'stress_moderate', 'okay']);
+
+async function userIdFor(request) {
+  const token = /^Bearer (\S+)$/i.exec(request.headers.authorization ?? '')?.[1];
+  if (!token) return null;
+  const { verifyToken } = await import('@clerk/backend');
+  try {
+    const claims = await verifyToken(token, { secretKey, jwtKey, issuer, authorizedParties: [appOrigin] });
+    const trustedClient = claims.azp === appOrigin || (allowNativeSessions && claims.azp === undefined);
+    return claims.iss === issuer && trustedClient && claims.sid && typeof claims.sub === 'string' && claims.sub.startsWith('user_')
+      ? claims.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+async function database(table, params, method = 'GET', row) {
+  const url = new URL('/rest/v1/' + table, supabaseUrl);
+  url.search = new URLSearchParams(params);
+  const headers = { apikey: supabaseKey };
+  if (supabaseKey.startsWith('eyJ')) headers.Authorization = 'Bearer ' + supabaseKey;
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    headers.Prefer = 'resolution=merge-duplicates,return=minimal';
+  }
+  const response = await fetch(url, {
+    method, headers, body: row && JSON.stringify(row), redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error('Account storage request failed');
+  return method === 'GET' ? response.json() : undefined;
+}
+
+export async function handleAccount(request, path, readJson) {
+  if (path === '/api/account/config' && request.method === 'GET') {
+    const { enabled } = accountConfig;
+    return [200, enabled ? { enabled, publishableKey, issuer } : { enabled }];
+  }
+
+  const routes = {
+    '/api/account/profile': ['GET', 'PUT', 'DELETE'],
+    '/api/account/feelings': ['GET', 'PUT', 'DELETE'],
+  };
+  if (!routes[path]?.includes(request.method)) return [404, { message: 'Page not found.' }];
+  if (!accountConfig.enabled) return [503, { message: 'Accounts are unavailable.' }];
+  const id = await userIdFor(request);
+  if (!id) return [401, { message: 'Sign in to continue.' }];
+  const filter = { user_id: 'eq.' + id };
+
+  if (path === '/api/account/profile') {
+    if (request.method === 'GET') {
+      const rows = await database('stillpoint_profiles', { ...filter, select: 'age,gender,ethnicity', limit: 1 });
+      return [200, { profile: rows[0] ?? null }];
+    }
+    if (request.method === 'DELETE') {
+      await database('stillpoint_profiles', filter, 'DELETE');
+      return [200, {}];
+    }
+    const data = await readJson(request);
+    const { age, gender, ethnicity } = data ?? {};
+    if ((age !== null && (!Number.isInteger(age) || age < 0 || age > 130)) ||
+        typeof gender !== 'string' || gender.length > 100 ||
+        typeof ethnicity !== 'string' || ethnicity.length > 200) {
+      return [400, { message: 'Enter valid profile details.' }];
+    }
+    await database('stillpoint_profiles', { on_conflict: 'user_id' }, 'POST',
+      { user_id: id, age, gender: gender.trim(), ethnicity: ethnicity.trim() });
+    return [200, {}];
+  }
+
+  if (request.method === 'GET') {
+    const feelings = await database('stillpoint_feelings',
+      { ...filter, select: 'day,mood', order: 'day.desc', limit: 30 });
+    return [200, { feelings }];
+  }
+  const { day, mood } = await readJson(request) ?? {};
+  const timestamp = typeof day === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== day) {
+    return [400, { message: 'Enter a valid date.' }];
+  }
+  if (request.method === 'DELETE') {
+    await database('stillpoint_feelings', { ...filter, day: 'eq.' + day }, 'DELETE');
+    return [200, {}];
+  }
+  if (!moods.has(mood) || Math.abs(Date.now() - timestamp) > 2 * 86_400_000) {
+    return [400, { message: 'Choose how you feel today.' }];
+  }
+  await database('stillpoint_feelings', { on_conflict: 'user_id,day' }, 'POST', { user_id: id, day, mood });
+  return [200, {}];
+}

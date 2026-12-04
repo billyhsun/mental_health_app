@@ -1,0 +1,409 @@
+import { ClerkProvider, useAuth, useSignIn, useSignUp } from '@clerk/clerk-expo';
+import * as SecureStore from 'expo-secure-store';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+
+const apiUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/+$/, '');
+const clerkKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+const tokenCache = {
+  getToken: (key: string) => SecureStore.getItemAsync(key),
+  saveToken: (key: string, value: string) => SecureStore.setItemAsync(key, value),
+};
+
+const moods = [
+  { id: 'anxiety_moderate', feeling: 'Worried or anxious', title: 'Anxiety' },
+  { id: 'depression_moderate', feeling: 'Low or down', title: 'Depression symptoms' },
+  { id: 'stress_moderate', feeling: 'Stressed or overwhelmed', title: 'Stress' },
+  { id: 'okay', feeling: 'Doing okay or unsure', title: '' },
+] as const;
+type Mood = typeof moods[number];
+type Assessment = Exclude<Mood['id'], 'okay'>;
+type Profile = { age: number | null; gender: string; ethnicity: string };
+type Feeling = { day: string; mood: Mood['id'] };
+type Question = {
+  question_id: string; question_text: string;
+  question: { type: 'number' | 'single_select_dropdown'; min?: number; max?: number; choices?: { text: string; value: string }[] };
+};
+type Definition = { survey_id: string; survey_mode: string; pages: { questions: Question[] }[] };
+type Account = { accountId: string | null; getToken: () => Promise<string | null>; signOut?: () => Promise<unknown> };
+
+function dayKey() {
+  const date = new Date();
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
+}
+
+async function request<T>(path: string, options: { token?: string; method?: string; data?: object; signal?: AbortSignal } = {}) {
+  if (!apiUrl) throw new Error('Set the Stillpoint API URL to connect this app.');
+  const { token, method = 'GET', data, signal } = options;
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (data) headers['Content-Type'] = 'application/json';
+  const result = await fetch(apiUrl + '/api/' + path, { method, headers, body: data && JSON.stringify(data), signal });
+  const payload = await result.json();
+  if (!result.ok || payload.message) throw new Error(payload.message ?? 'The request failed. Try again.');
+  return payload as T;
+}
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : 'Something went wrong. Try again.';
+}
+
+function Button({ label, onPress, secondary, disabled }: { label: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+    style={[styles.button, secondary && styles.secondary, disabled && styles.disabled]}>
+    <Text style={[styles.buttonText, secondary && styles.secondaryText]}>{label}</Text>
+  </Pressable>;
+}
+
+function Input({ label, value, onChange, kind }: {
+  label: string; value: string; onChange: (value: string) => void; kind?: 'number' | 'email' | 'password';
+}) {
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <TextInput accessibilityLabel={label} style={styles.input} value={value} onChangeText={onChange}
+      autoCapitalize={kind === 'email' ? 'none' : 'sentences'} secureTextEntry={kind === 'password'}
+      keyboardType={kind === 'email' ? 'email-address' : kind === 'number' ? 'number-pad' : 'default'} />
+  </View>;
+}
+
+function Status({ text }: { text: string }) {
+  return text ? <Text accessibilityLiveRegion="polite" style={styles.body}>{text}</Text> : null;
+}
+
+function AuthForm() {
+  const signIn = useSignIn();
+  const signUp = useSignUp();
+  const [register, setRegister] = useState(false);
+  const [email, setEmail] = useState('');
+  const [secret, setSecret] = useState('');
+  const [step, setStep] = useState<'address' | 'code' | 'password' | 'second'>('address');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    if (!signIn.isLoaded || !signUp.isLoaded) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      if (register) {
+        if (step === 'address') {
+          await signUp.signUp.create({ emailAddress: email.trim() });
+          await signUp.signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
+          setStep('code');
+          return;
+        }
+        const result = await signUp.signUp.attemptEmailAddressVerification({ code: secret.trim() });
+        if (result.status !== 'complete') throw new Error('This account needs additional information. Finish registration on the web, then sign in here.');
+        await signUp.setActive({ session: result.createdSessionId });
+        return;
+      }
+
+      const resource = signIn.signIn;
+      const result = step === 'address' ? await resource.create({ identifier: email.trim() })
+        : step === 'password' ? await resource.attemptFirstFactor({ strategy: 'password', password: secret })
+        : step === 'second' ? await resource.attemptSecondFactor({ strategy: 'email_code', code: secret.trim() })
+        : await resource.attemptFirstFactor({ strategy: 'email_code', code: secret.trim() });
+
+      if (result.status === 'complete') {
+        await signIn.setActive({ session: result.createdSessionId });
+        return;
+      }
+      if (step === 'address') {
+        const factor = result.supportedFirstFactors?.find((entry) => entry.strategy === 'email_code');
+        if (factor?.strategy === 'email_code') {
+          await resource.prepareFirstFactor({ strategy: 'email_code', emailAddressId: factor.emailAddressId });
+          setStep('code');
+          return;
+        }
+        if (result.supportedFirstFactors?.some((entry) => entry.strategy === 'password')) {
+          setStep('password');
+          return;
+        }
+      }
+      const second = result.supportedSecondFactors?.find((entry) => entry.strategy === 'email_code');
+      if (second?.strategy === 'email_code' && step !== 'second') {
+        await resource.prepareSecondFactor({ strategy: 'email_code', emailAddressId: second.emailAddressId });
+        setSecret('');
+        setStep('second');
+        return;
+      }
+      throw new Error('This sign-in method is unavailable here. Try again or manage your account on the web.');
+    } catch (error) {
+      setStatus(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <View style={styles.card}>
+    <Text style={styles.heading}>{register ? 'Create your account' : 'Sign in'}</Text>
+    {step === 'address' ? <Input label="Email address" value={email} onChange={setEmail} kind="email" />
+      : <Input label={step === 'password' ? 'Password' : 'Email verification code'} value={secret} onChange={setSecret}
+          kind={step === 'password' ? 'password' : 'number'} />}
+    <Button label={busy ? 'Please wait…' : 'Continue'} onPress={submit}
+      disabled={busy || !signIn.isLoaded || !signUp.isLoaded || !(step === 'address' ? email.trim() : secret.trim())} />
+    <Button secondary label={step !== 'address' ? 'Use another email' : register ? 'Already have an account? Sign in' : 'Create an account'}
+      disabled={busy} onPress={() => {
+        if (step === 'address') setRegister(!register);
+        setStep('address');
+        setSecret('');
+        setStatus('');
+      }} />
+    <Status text={status} />
+  </View>;
+}
+
+function Questionnaire({ id, profile }: { id: Assessment; profile: Profile | null }) {
+  const [survey, setSurvey] = useState<Definition>();
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState('');
+  const [result, setResult] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [started, setStarted] = useState(0);
+  const assessment = moods.find((mood) => mood.id === id)!;
+  const questions = survey?.pages.flatMap((page) => page.questions) ?? [];
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setStatus('');
+    request<Definition>('survey/' + id, { signal: controller.signal }).then((definition) => {
+      if (controller.signal.aborted) return;
+      const all = definition.pages.flatMap((page) => page.questions);
+      if (!all.length || all.some(({ question }) => !['number', 'single_select_dropdown'].includes(question.type))) {
+        throw new Error('This questionnaire could not be loaded.');
+      }
+      const initial: Record<string, string> = {};
+      for (const { question_id, question } of all) {
+        if (question_id === 'age' && profile?.age != null &&
+            profile.age >= (question.min ?? 0) && profile.age <= (question.max ?? Infinity)) initial.age = String(profile.age);
+        if (question_id === 'gender' && profile?.gender) {
+          const choice = question.choices?.find(({ text }) => text.toLowerCase() === profile.gender.toLowerCase());
+          if (choice) initial.gender = choice.value;
+        }
+      }
+      setAnswers(initial);
+      setSurvey(definition);
+      setStarted(Date.now());
+    }).catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
+    return () => controller.abort();
+  }, [id, retry, profile]);
+
+  async function submit() {
+    if (!survey || busy) return;
+    for (const { question_id, question, question_text } of questions) {
+      const value = answers[question_id]?.trim();
+      if (!value || (question.type === 'number' && (!/^\d+$/.test(value) ||
+          Number(value) < (question.min ?? 0) || Number(value) > (question.max ?? Infinity)))) {
+        setStatus('Enter a valid answer for “' + question_text + '”.');
+        return;
+      }
+    }
+    setBusy(true);
+    setStatus('');
+    try {
+      const data = Object.fromEntries(questions.map(({ question_id }) => [question_id, answers[question_id].trim()]));
+      const { positive } = await request<{ positive: number }>('results', {
+        method: 'POST', data: { survey: survey.survey_id, mode: survey.survey_mode, data, duration: (Date.now() - started) / 1000 },
+      });
+      if (!Number.isFinite(positive) || positive < 0 || positive > 1) throw new Error('The survey service returned an unexpected result.');
+      setResult(positive);
+    } catch (error) {
+      setStatus(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Text style={styles.title}>{assessment.title}</Text>
+    {result !== undefined ? <View style={styles.hero}>
+      <Text style={styles.body}>Model likelihood of moderate {assessment.title.toLowerCase()}</Text>
+      <Text style={styles.title}>{new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 }).format(result)}</Text>
+      <Text style={styles.body}>If these feelings affect your daily life, consider discussing them with a qualified healthcare professional.</Text>
+    </View> : survey ? <>
+      <Text style={styles.body}>Answer based on how you felt over the past week. Submitting sends your answers to the survey service.</Text>
+      {questions.map(({ question_id, question_text, question }) =>
+        question.type === 'number' ? <Input key={question_id} label={question_text} kind="number" value={answers[question_id] ?? ''}
+          onChange={(value) => setAnswers((previous) => ({ ...previous, [question_id]: value }))} />
+        : <View key={question_id} style={styles.card}>
+          <Text style={styles.label}>{question_text}</Text>
+          {question.choices?.map((choice) => <Pressable key={choice.value} accessibilityRole="radio"
+            accessibilityState={{ checked: answers[question_id] === choice.value }}
+            style={[styles.choice, answers[question_id] === choice.value && styles.selected]}
+            onPress={() => setAnswers((previous) => ({ ...previous, [question_id]: choice.value }))}>
+            <Text style={styles.body}>{choice.text}</Text>
+          </Pressable>)}
+        </View>)}
+      <Button label={busy ? 'Calculating…' : 'See my result'} onPress={submit} disabled={busy} />
+    </> : status ? <Button secondary label="Retry" onPress={() => setRetry(retry + 1)} /> : <ActivityIndicator />}
+    <Status text={status} />
+  </>;
+}
+
+function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) {
+  const [screen, setScreen] = useState<'home' | 'profile' | Assessment>('home');
+  const [mood, setMood] = useState<Mood>();
+  const [savedProfile, setSavedProfile] = useState<Profile | null>(null);
+  const [profile, setProfile] = useState({ age: '', gender: '', ethnicity: '' });
+  const [feelings, setFeelings] = useState<Feeling[]>([]);
+  const [profileReady, setProfileReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const { accountId, getToken } = account;
+
+  function go(next: typeof screen) {
+    setScreen(next);
+    setStatus('');
+  }
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screen === 'home') return false;
+      go('home');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [screen]);
+
+  async function privateRequest<T>(path: string, method = 'GET', data?: object, signal?: AbortSignal) {
+    const token = await getToken();
+    if (!token) throw new Error('Sign in to access your account.');
+    return request<T>('account/' + path, { token, method, data, signal });
+  }
+
+  useEffect(() => {
+    if (!accountId || screen !== 'profile') return;
+    const controller = new AbortController();
+    setProfileReady(false);
+    void Promise.all([
+      privateRequest<{ profile: Profile | null }>('profile', 'GET', undefined, controller.signal),
+      privateRequest<{ feelings: Feeling[] }>('feelings', 'GET', undefined, controller.signal),
+    ]).then(([details, history]) => {
+      if (controller.signal.aborted) return;
+      setSavedProfile(details.profile);
+      setProfile({ age: String(details.profile?.age ?? ''), gender: details.profile?.gender ?? '', ethnicity: details.profile?.ethnicity ?? '' });
+      setFeelings(history.feelings);
+      setProfileReady(true);
+    }).catch((error) => { if (!controller.signal.aborted) setStatus(message(error)); });
+    return () => controller.abort();
+  }, [screen, accountId, getToken]);
+
+  async function action(run: () => Promise<void>) {
+    setBusy(true);
+    setStatus('');
+    try { await run(); }
+    catch (error) { setStatus(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  function saveProfile() {
+    void action(async () => {
+      const age = profile.age.trim();
+      if (age && (!/^\d+$/.test(age) || Number(age) > 130)) throw new Error('Enter an age between 0 and 130.');
+      const data = { age: age ? Number(age) : null, gender: profile.gender.trim(), ethnicity: profile.ethnicity.trim() };
+      await privateRequest('profile', 'PUT', data);
+      setSavedProfile(data);
+      setStatus('Profile saved.');
+    });
+  }
+
+  const recommendations = moods.filter((item) => item.id !== 'okay');
+  const ordered = mood?.title ? [mood, ...recommendations.filter((item) => item.id !== mood.id)] : recommendations;
+
+  return <SafeAreaView style={styles.safe}>
+    <View style={styles.nav}>
+      <Text style={styles.brand}>✳ Stillpoint</Text>
+      <Button secondary label={screen === 'home' ? 'Profile' : 'Home'} onPress={() => go(screen === 'home' ? 'profile' : 'home')} />
+    </View>
+    <ScrollView key={screen} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      {screen === 'home' ? <>
+        <View style={styles.hero}>
+          <Text style={styles.title}>How are you feeling today?</Text>
+          <Text style={styles.body}>Choose what feels closest to get a questionnaire suggestion.</Text>
+          {moods.map((item) => <Pressable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: mood?.id === item.id }}
+            style={[styles.choice, mood?.id === item.id && styles.selected]} onPress={() => { setMood(item); setStatus(''); }}>
+            <Text style={styles.body}>{item.feeling}</Text>
+          </Pressable>)}
+          {accountId && mood && <Button label="Save today’s feeling" disabled={busy} onPress={() => {
+            void action(async () => {
+              await privateRequest('feelings', 'PUT', { day: dayKey(), mood: mood.id });
+              setStatus('Saved to your daily feelings.');
+            });
+          }} />}
+          {!accountId && mood && canSignIn && <Button secondary label="Sign in to save daily feelings" onPress={() => go('profile')} />}
+          <Status text={status} />
+        </View>
+        <Text style={styles.heading}>{mood?.title ? 'Suggested questionnaire' : 'Questionnaires'}</Text>
+        {ordered.map((item) => <View key={item.id} style={styles.card}>
+          <Text style={styles.heading}>{item.title}</Text>
+          <Button secondary label="Start questionnaire" onPress={() => go(item.id)} />
+        </View>)}
+        <Text style={styles.body}>Model-based screening for self-reflection. A qualified healthcare professional can provide a diagnosis.</Text>
+      </> : screen === 'profile' ? <>
+        <Text style={styles.title}>Your profile</Text>
+        {!accountId ? canSignIn ? <AuthForm /> : <Text style={styles.body}>Sign-in is unavailable in this build. You can still use questionnaires as a guest.</Text> : <>
+          {profileReady && <View style={styles.card}>
+            <Input label="Age" kind="number" value={profile.age} onChange={(age) => setProfile({ ...profile, age })} />
+            <Input label="Gender" value={profile.gender} onChange={(gender) => setProfile({ ...profile, gender })} />
+            <Input label="Ethnicity" value={profile.ethnicity} onChange={(ethnicity) => setProfile({ ...profile, ethnicity })} />
+            <Button label="Save profile" onPress={saveProfile} disabled={busy} />
+          </View>}
+          {!profileReady && !status && <ActivityIndicator />}
+          <Text style={styles.heading}>Daily feelings</Text>
+          {profileReady && feelings.length === 0 && <Text style={styles.body}>Your saved feelings will appear here.</Text>}
+          {feelings.map((entry) => <View key={entry.day} style={styles.card}>
+            <Text style={styles.label}>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(entry.day))}</Text>
+            <Text style={styles.body}>{moods.find((item) => item.id === entry.mood)?.feeling}</Text>
+            <Button secondary label="Delete entry" disabled={busy} onPress={() => {
+              void action(async () => {
+                await privateRequest('feelings', 'DELETE', { day: entry.day });
+                setFeelings((previous) => previous.filter(({ day }) => day !== entry.day));
+                setStatus('Entry deleted.');
+              });
+            }} />
+          </View>)}
+          <Button secondary label="Sign out" disabled={busy} onPress={() => { void action(async () => { await account.signOut?.(); }); }} />
+        </>}
+        <Status text={status} />
+      </> : <Questionnaire key={screen} id={screen} profile={savedProfile} />}
+    </ScrollView>
+  </SafeAreaView>;
+}
+
+function AuthenticatedApp() {
+  const { sessionId, getToken, isLoaded, signOut } = useAuth();
+  if (!isLoaded) return <SafeAreaView style={styles.safe}><ActivityIndicator /></SafeAreaView>;
+  return <Main key={sessionId ?? 'guest'} account={{ accountId: sessionId ?? null, getToken, signOut }} canSignIn />;
+}
+
+const guest: Account = { accountId: null, getToken: async () => null };
+export default function App() {
+  return <SafeAreaProvider>
+    {clerkKey ? <ClerkProvider publishableKey={clerkKey} tokenCache={tokenCache}><AuthenticatedApp /></ClerkProvider>
+      : <Main account={guest} canSignIn={false} />}
+  </SafeAreaProvider>;
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#f7f8f3' },
+  page: { padding: 18, gap: 16, maxWidth: 700, width: '100%', alignSelf: 'center' },
+  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingVertical: 8 },
+  brand: { color: '#244b3e', fontSize: 23, fontWeight: '800' },
+  hero: { gap: 12, padding: 20, borderRadius: 24, backgroundColor: '#dcebe1' },
+  card: { gap: 10, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#dce4d9', backgroundColor: 'white' },
+  title: { color: '#202f29', fontSize: 36, fontWeight: '700', letterSpacing: -1 },
+  heading: { color: '#202f29', fontSize: 22, fontWeight: '700' },
+  body: { color: '#202f29', fontSize: 16, lineHeight: 23 },
+  label: { color: '#202f29', fontSize: 16, fontWeight: '600' },
+  field: { gap: 6 },
+  choice: { backgroundColor: '#f7f8f3', borderWidth: 1, borderColor: '#819588', borderRadius: 12, padding: 11 },
+  selected: { backgroundColor: '#c6e2cc', borderColor: '#244b3e' },
+  input: { fontSize: 16, color: '#202f29', borderWidth: 1, borderColor: '#819588', borderRadius: 10, padding: 11, backgroundColor: 'white' },
+  button: { paddingHorizontal: 14, paddingVertical: 11, borderRadius: 10, backgroundColor: '#244b3e', alignSelf: 'flex-start', borderWidth: 1, borderColor: '#244b3e' },
+  buttonText: { color: 'white', fontSize: 15, fontWeight: '700' },
+  secondary: { backgroundColor: '#f7f8f3' },
+  secondaryText: { color: '#244b3e' },
+  disabled: { opacity: 0.5 },
+});

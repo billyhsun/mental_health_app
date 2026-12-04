@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Stillpoint",
+    "slug": "stillpoint",
+    "scheme": "stillpoint",
+    "version": "0.1.0",
+    "platforms": ["android", "ios"],
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-secure-store"],
+    "ios": { "bundleIdentifier": "app.stillpoint.mentalhealth", "supportsTablet": true },
+    "android": { "package": "app.stillpoint.mentalhealth" }
+  }
+}

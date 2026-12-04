@@ -1,0 +1,54 @@
+# Stillpoint
+
+A mental health questionnaire app inspired by lab-surveys. The homepage asks how you feel today and suggests a questionnaire based on your selection. The available models estimate likelihoods for moderate anxiety, depression symptoms, and stress using the same Kang Lee Lab Cloud Run service as the height prediction app.
+
+## Run locally
+
+Use Node.js 22.9 or newer.
+
+```sh
+npm install
+npm start
+```
+
+Open http://127.0.0.1:3000. Run `npm run check` to validate JavaScript syntax.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `SURVEY_API_URL` | Override the upstream URL, including its `/surveys` prefix. Defaults to the modern Kang Lee Lab Cloud Run service documented in the height prediction repo. |
+| `HOST` | Bind address. Defaults to `127.0.0.1`. Set to `0.0.0.0` for container hosting. |
+| `PORT` | Bind port. Defaults to `3000`. |
+
+The Node server serves the frontend and proxies survey and model requests. Keep the server with the frontend when hosting. Question definitions come from `GET /surveys/survey/<id>`. The app submits the survey ID, mode, ordered answers, and elapsed time to `POST /surveys/results`.
+
+## Accounts and daily feelings
+
+Stillpoint uses Clerk for login and Supabase Postgres for account data, like the height prediction app. Configure Clerk email sign-in and sign-up, then run [the SQL setup](supabase/setup.sql) in the intended Supabase project. Copy `.env.example` to `.env` and set these values before starting the server.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `APP_ORIGIN` | Exact browser origin, such as `http://127.0.0.1:3000` locally or the HTTPS app origin when hosted. |
+| `CLERK_PUBLISHABLE_KEY` | Clerk publishable key for the sign-in UI. |
+| `CLERK_SECRET_KEY` | Server-only Clerk key for verifying session tokens. A Clerk PEM public key in `CLERK_JWT_KEY` can also verify tokens. |
+| `SUPABASE_URL` | Supabase project URL. |
+| `SUPABASE_SECRET_KEY` | Server-only Supabase secret key or legacy service-role key. |
+
+When signed in, select how you feel and choose **Save today’s feeling**. Saving updates the entry for the current local calendar day. **Profile** shows up to 30 recent entries and allows each to be deleted. Age, gender, and ethnicity are editable account profile fields. Existing guest profiles stay available in their original browser when signed out. Account profiles and daily entries are scoped to the Clerk user ID.
+
+Compatible age and gender values can prefill questionnaire fields for review. The app sends questionnaire answers to the Cloud Run API as guest submissions. Saved feelings and profile ethnicity stay in account storage. Guests can continue using questionnaires and their browser profile without configuring accounts.
+
+## Android and iOS
+
+The Expo app lives in [apps/mobile](apps/mobile). It uses the deployed Stillpoint API to score questionnaires and reads and writes the same signed-in profile and feelings history as the web app.
+
+1. Deploy this repository to Vercel with the root directory set to the repository root. Set the web environment variables above and set `CLERK_ALLOW_NATIVE_SESSIONS=true` on the Vercel project. Use a dedicated Stillpoint Clerk application. With native sessions enabled, the API accepts verified session tokens from that Clerk instance with no browser origin claim and still checks the origin on browser tokens.
+2. Enable email verification and email code sign-in in Clerk. For production, register the Android and iOS apps on the Clerk Dashboard’s Native applications page with the identifiers below. The in-app registration flow uses email verification without a required password or name. If the Clerk project requires additional signup fields, users can register on the web, then sign in on mobile with email code or password.
+3. In `apps/mobile`, copy `.env.example` to `.env`. Set `EXPO_PUBLIC_API_BASE_URL` to the deployed Vercel origin and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` to that same Clerk app’s publishable key. Run `npm ci` and `npm start`. Only the API origin and publishable key go in the mobile app.
+
+The initial Android package and iOS bundle identifier are both `app.stillpoint.mentalhealth`. Confirm availability before linking signing credentials.
+
+### GitHub Actions and EAS
+
+[The workflow](.github/workflows/mobile.yml) checks server and web syntax, type-checks the mobile app, and exports Android and iOS bundles on PRs and pushes to `main`.
+
+To enable signed builds, from `apps/mobile` run `npx eas-cli@28.0.0 init` and commit the resulting Expo project ID. In EAS, set the two mobile environment variables in the `production` environment and provision Android and iOS signing credentials with first interactive builds. In GitHub Actions, add the `EXPO_TOKEN` secret and set the repository variable `EAS_BUILD_ENABLED=true`. Push to `main` or dispatch the workflow to build both production binaries. The workflow stops at signed builds.
