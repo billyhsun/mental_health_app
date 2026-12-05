@@ -10,6 +10,10 @@ create table if not exists public.stillpoint_profiles (
 alter table public.stillpoint_profiles
   add column if not exists region text not null default '' check (region in ('', 'East', 'West', 'Other'));
 
+alter table public.stillpoint_profiles
+  add column if not exists name text not null default '' check (char_length(name) <= 100),
+  add column if not exists date_of_birth date;
+
 create table if not exists public.stillpoint_feelings (
   user_id text not null,
   day date not null,

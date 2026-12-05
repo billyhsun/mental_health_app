@@ -19,7 +19,7 @@ Open http://127.0.0.1:3000. Run `npm run check` to validate JavaScript syntax.
 | `HOST` | Bind address. Defaults to `127.0.0.1`. Set to `0.0.0.0` for container hosting. |
 | `PORT` | Bind port. Defaults to `3000`. |
 
-The Node server serves the frontend and proxies survey and model requests. Question definitions come from `GET /surveys/survey/<id>`. The app sends `{ survey: "dass", mode, data, duration }` to `POST /surveys/results`. The mode is `anxiety`, `depression`, or `stress`. The answer object uses the definition's question IDs in order and contains integer values or integer strings. The model returns a numeric `positive` probability. Scoring runs as a guest request and works independently of Clerk and Supabase.
+The Node server serves the frontend and proxies survey and model requests. Question definitions come from `GET /surveys/survey/<id>`. The app sends `{ survey: "dass", mode, data, duration }` to `POST /surveys/results`. The mode is `anxiety`, `depression`, or `stress`. The answer object uses the definition's question IDs in order and contains integer values or integer strings. The model returns a numeric `positive` probability. Scoring requires Cloud Run and works independently of Clerk and Supabase.
 
 ## Accounts and daily feelings
 
@@ -38,6 +38,8 @@ When signed in, select how you feel and choose **Save today’s feeling**. Savin
 Questionnaires reuse compatible age, gender, and region values from the profile and ask for any missing answers. The app sends those answers to the Cloud Run API as guest submissions. Saved feelings and profile ethnicity stay in account storage. Guests can continue using questionnaires and their browser profile without configuring accounts.
 
 For an existing database, run [the profile region migration](supabase/add-profile-region.sql) in Supabase before deploying a version with the region field. New databases can run the full setup SQL above.
+
+For existing databases, also run [the name and date of birth migration](supabase/add-profile-name-and-birth-date.sql) before saving updated account profiles. Age is calculated from the date of birth. Existing profiles retain their saved age until a birth date is entered. Questionnaire region is derived from ethnicity. East Asian, Southeast Asian, and South Asian map to East. White or Caucasian and Latino or Hispanic map to West. All other selections map to Other.
 
 ## Web display ads
 

@@ -19,7 +19,7 @@ const moods = [
 ] as const;
 type Mood = typeof moods[number];
 type Assessment = Exclude<Mood['id'], 'okay'>;
-type Profile = { age: number | null; gender: string; ethnicity: string; region?: string };
+type Profile = { age: number | null; gender: string; ethnicity: string; name?: string; date_of_birth?: string | null };
 type Feeling = { day: string; mood: Mood['id'] };
 type Question = {
   question_id: string; question_text: string;
@@ -29,12 +29,27 @@ type Definition = { survey_id: string; survey_mode: string; pages: { questions: 
 const questionnaires = new Map<Assessment, { promise: Promise<Definition>; expires: number }>();
 type Account = { accountId: string | null; getToken: () => Promise<string | null>; signOut?: () => Promise<unknown> };
 const genders = ['Male', 'Female', 'Other'];
-const regions = ['East', 'West', 'Other'];
 const ethnicities = [
   'Black', 'East Asian', 'Indigenous', 'Latino or Hispanic', 'Middle Eastern or North African',
-  'Pacific Islander', 'South Asian', 'Southeast Asian', 'White', 'Mixed or multiple ethnicities',
+  'Pacific Islander', 'South Asian', 'Southeast Asian', 'White or Caucasian', 'Mixed or multiple ethnicities',
   'Other', 'Prefer not to say',
 ];
+
+function ageFromBirthDate(value?: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const today = new Date();
+  const birthdayPending = today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day);
+  return today.getFullYear() - year - Number(birthdayPending);
+}
+
+function regionFromEthnicity(value: string) {
+  if (['East Asian', 'Southeast Asian', 'South Asian'].includes(value)) return 'east';
+  if (['White', 'Caucasian', 'White or Caucasian', 'Latino or Hispanic'].includes(value)) return 'west';
+  return 'other';
+}
 
 function matchingOption(value: string | undefined, options: string[]) {
   return options.find((option) => option.toLowerCase() === value?.trim().toLowerCase()) ?? '';
@@ -214,14 +229,15 @@ function Questionnaire({ id, profile }: { id: Assessment; profile: Profile | nul
   const assessment = moods.find((mood) => mood.id === id)!;
   const questions = survey?.pages.flatMap((page) => page.questions) ?? [];
   const savedAnswers = new Map<string, string>();
+  const age = ageFromBirthDate(profile?.date_of_birth) ?? profile?.age;
   for (const { question_id: key, question } of questions) {
-    if (key === 'age' && question.type === 'number' && profile?.age != null &&
-      Number.isInteger(profile.age) && profile.age >= (question.min ?? 0) &&
-      profile.age <= (question.max ?? Infinity)) {
-      savedAnswers.set(key, String(profile.age));
+    if (key === 'age' && question.type === 'number' && age != null &&
+      Number.isInteger(age) && age >= (question.min ?? 0) &&
+      age <= (question.max ?? Infinity)) {
+      savedAnswers.set(key, String(age));
     }
     if (key === 'gender' || key === 'region') {
-      const value = profile?.[key]?.trim().toLowerCase();
+      const value = key === 'region' && profile ? regionFromEthnicity(profile.ethnicity) : profile?.gender.trim().toLowerCase();
       const choice = question.choices?.find(({ text }) => text.trim().toLowerCase() === value);
       if (choice) savedAnswers.set(key, choice.value);
     }
@@ -297,7 +313,7 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
   const [screen, setScreen] = useState<'home' | 'profile' | Assessment>('home');
   const [mood, setMood] = useState<Mood>();
   const [savedProfile, setSavedProfile] = useState<Profile | null>();
-  const [profile, setProfile] = useState({ age: '', gender: '', ethnicity: '', region: '' });
+  const [profile, setProfile] = useState({ name: '', birthDate: '', gender: '', ethnicity: '' });
   const [feelings, setFeelings] = useState<Feeling[]>([]);
   const [profileReady, setProfileReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -337,13 +353,12 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
     void privateRequest<{ profile: Profile | null }>('profile', 'GET', undefined, controller.signal).then((details) => {
       if (controller.signal.aborted) return;
       setSavedProfile(details.profile);
-      const savedAge = details.profile?.age;
-      const age = savedAge != null && savedAge >= 16 && savedAge <= 120 ? String(savedAge) : '';
       const gender = matchingOption(details.profile?.gender, genders);
-      const ethnicity = matchingOption(details.profile?.ethnicity, ethnicities);
-      const region = matchingOption(details.profile?.region, regions);
-      setProfile({ age, gender, ethnicity, region });
-      if ((savedAge != null && !age) || (details.profile?.gender && !gender) || (details.profile?.ethnicity && !ethnicity)) {
+      const storedEthnicity = details.profile?.ethnicity;
+      const ethnicity = storedEthnicity === 'White' || storedEthnicity === 'Caucasian'
+        ? 'White or Caucasian' : matchingOption(storedEthnicity, ethnicities);
+      setProfile({ name: details.profile?.name ?? '', birthDate: details.profile?.date_of_birth ?? '', gender, ethnicity });
+      if ((details.profile?.gender && !gender) || (storedEthnicity && !ethnicity)) {
         setStatus('Review your profile before saving. Some older values fall outside the available options.');
       }
       setProfileReady(true);
@@ -374,11 +389,16 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
 
   function saveProfile() {
     void action(async () => {
-      const age = profile.age.trim();
-      if (age && (!/^\d+$/.test(age) || Number(age) < 16 || Number(age) > 120)) {
-        throw new Error('Enter a whole-number age between 16 and 120.');
+      const birthDate = profile.birthDate.trim();
+      const birthAge = ageFromBirthDate(birthDate);
+      if (birthDate && (birthAge === null || birthAge < 16 || birthAge > 120)) {
+        throw new Error('Enter a valid date of birth (YYYY-MM-DD) for an age between 16 and 120.');
       }
-      const data = { age: age ? Number(age) : null, gender: profile.gender, ethnicity: profile.ethnicity, region: profile.region };
+      const previousAge = savedProfile?.date_of_birth ? null : savedProfile?.age;
+      const age = birthAge ?? (previousAge != null && previousAge >= 16 && previousAge <= 120 ? previousAge : null);
+      const data = { age, gender: profile.gender, name: profile.name.trim(),
+        date_of_birth: birthDate || (savedProfile?.date_of_birth ? null : undefined),
+        ethnicity: profile.ethnicity === 'White or Caucasian' ? 'Caucasian' : profile.ethnicity };
       await privateRequest('profile', 'PUT', data);
       setSavedProfile(data);
       setStatus('Profile saved.');
@@ -421,10 +441,10 @@ function Main({ account, canSignIn }: { account: Account; canSignIn: boolean }) 
         <Text style={styles.title}>Your profile</Text>
         {!accountId ? canSignIn ? <AuthForm /> : <Text style={styles.body}>Sign-in is unavailable in this build. You can still use questionnaires as a guest.</Text> : <>
           {profileReady && <View style={styles.card}>
-            <Input label="Age (16–120)" kind="number" value={profile.age} onChange={(age) => setProfile({ ...profile, age })} />
+            <Input label="Name" value={profile.name} onChange={(name) => setProfile({ ...profile, name })} />
+            <Input label="Date of birth (YYYY-MM-DD)" value={profile.birthDate} onChange={(birthDate) => setProfile({ ...profile, birthDate })} />
             <ProfileSelect label="Gender" value={profile.gender} options={genders} onChange={(gender) => setProfile({ ...profile, gender })} />
             <ProfileSelect label="Ethnicity" value={profile.ethnicity} options={ethnicities} onChange={(ethnicity) => setProfile({ ...profile, ethnicity })} />
-            <ProfileSelect label="Region" value={profile.region} options={regions} onChange={(region) => setProfile({ ...profile, region })} />
             <Button label="Save profile" onPress={saveProfile} disabled={busy} />
           </View>}
           {!profileReady && !status && <ActivityIndicator />}

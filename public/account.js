@@ -13,12 +13,19 @@ function loadScript(src, publishableKey) {
 }
 
 export async function initializeAccount(onSession, onUnavailable) {
+  const accountButton = document.querySelector('#account-button');
+  const manageAccount = document.querySelector('#manage-account');
+  const unavailable = (message) => {
+    onUnavailable(message);
+    accountButton.disabled = false;
+    accountButton.addEventListener('click', () => { window.location.hash = '#profile'; });
+  };
   try {
     const response = await fetch('/api/account/config');
     if (!response.ok) throw new Error('Account configuration unavailable');
     const { enabled, issuer, publishableKey } = await response.json();
     if (!enabled) {
-      onUnavailable('Sign-in is not configured for this deployment.');
+      unavailable('Sign-in is not configured for this deployment.');
       return;
     }
     await loadScript(issuer + '/npm/@clerk/ui@1/dist/ui.browser.js');
@@ -26,14 +33,21 @@ export async function initializeAccount(onSession, onUnavailable) {
     clerk = window.Clerk;
     await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
 
-    const accountButton = document.querySelector('#account-button');
-    accountButton.hidden = false;
+    accountButton.disabled = false;
     accountButton.addEventListener('click', async () => {
       try {
         if (clerk.session) await clerk.signOut();
         else clerk.openSignIn({ fallbackRedirectUrl: '/#profile', signUpFallbackRedirectUrl: '/#profile' });
       } catch {
         onUnavailable();
+        window.location.hash = '#profile';
+      }
+    });
+    manageAccount.addEventListener('click', () => {
+      try {
+        if (clerk.session) clerk.openUserProfile();
+      } catch {
+        onUnavailable('Couldn’t open account settings. Try again.');
       }
     });
 
@@ -41,6 +55,7 @@ export async function initializeAccount(onSession, onUnavailable) {
     const update = () => {
       const id = clerk.session?.id ?? null;
       accountButton.textContent = id ? 'Sign out' : 'Sign in';
+      manageAccount.hidden = !id;
       if (id !== previous) {
         previous = id;
         onSession(id);
@@ -49,7 +64,7 @@ export async function initializeAccount(onSession, onUnavailable) {
     clerk.addListener(update);
     update();
   } catch {
-    onUnavailable();
+    unavailable();
   }
 }
 

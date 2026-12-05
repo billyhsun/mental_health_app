@@ -1,3 +1,5 @@
+import { ageFromBirthDate, regionFromEthnicity } from './public/profile-details.js';
+
 const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
 const secretKey = process.env.CLERK_SECRET_KEY;
 const jwtKey = process.env.CLERK_JWT_KEY?.replaceAll('\\n', '\n');
@@ -27,10 +29,9 @@ export const accountPolicy = accountConfig.enabled ? [
 
 const moods = new Set(['anxiety_moderate', 'depression_moderate', 'stress_moderate', 'okay']);
 const genders = new Set(['', 'Male', 'Female', 'Other']);
-const regions = new Set(['', 'East', 'West', 'Other']);
 const ethnicities = new Set([
   '', 'Black', 'East Asian', 'Indigenous', 'Latino or Hispanic', 'Middle Eastern or North African',
-  'Pacific Islander', 'South Asian', 'Southeast Asian', 'White', 'Mixed or multiple ethnicities',
+  'Pacific Islander', 'South Asian', 'Southeast Asian', 'Caucasian', 'White', 'Mixed or multiple ethnicities',
   'Other', 'Prefer not to say',
 ]);
 
@@ -83,26 +84,38 @@ export async function handleAccount(request, path, readJson) {
 
   if (path === '/api/account/profile') {
     if (request.method === 'GET') {
-      const rows = await database('stillpoint_profiles', { ...filter, select: 'age,gender,ethnicity,region', limit: 1 });
-      return [200, { profile: rows[0] ?? null }];
+      const [row] = await database('stillpoint_profiles', { ...filter, limit: 1 });
+      return [200, { profile: row ? {
+        age: ageFromBirthDate(row.date_of_birth) ?? row.age,
+        gender: row.gender,
+        ethnicity: row.ethnicity,
+        name: row.name ?? '',
+        date_of_birth: row.date_of_birth ?? null,
+        region: regionFromEthnicity(row.ethnicity),
+      } : null }];
     }
     if (request.method === 'DELETE') {
       await database('stillpoint_profiles', filter, 'DELETE');
       return [200, {}];
     }
     const data = await readJson(request);
-    const { age, gender, ethnicity, region } = data ?? {};
-    if (age !== null && (!Number.isInteger(age) || age < 16 || age > 120)) {
+    const { age, gender, ethnicity, name, date_of_birth: birthDate } = data ?? {};
+    const birthAge = ageFromBirthDate(birthDate);
+    if (birthDate !== undefined && birthDate !== null && (birthAge === null || birthAge < 16 || birthAge > 120)) {
+      return [400, { message: 'Enter a valid date of birth for an age between 16 and 120.' }];
+    }
+    if (name !== undefined && (typeof name !== 'string' || name.trim().length > 100)) {
+      return [400, { message: 'Enter a name of up to 100 characters.' }];
+    }
+    if (birthDate === undefined && age != null && (!Number.isInteger(age) || age < 16 || age > 120)) {
       return [400, { message: 'Enter a whole-number age between 16 and 120.' }];
     }
     if (!genders.has(gender) || !ethnicities.has(ethnicity)) {
       return [400, { message: 'Choose gender and ethnicity from the profile options.' }];
     }
-    if (region !== undefined && !regions.has(region)) {
-      return [400, { message: 'Choose a region from the profile options.' }];
-    }
     await database('stillpoint_profiles', { on_conflict: 'user_id' }, 'POST',
-      { user_id: id, age, gender, ethnicity, region });
+      { user_id: id, age: birthDate === undefined ? age : birthAge, gender, ethnicity,
+        region: regionFromEthnicity(ethnicity), name: name?.trim(), date_of_birth: birthDate });
     return [200, {}];
   }
 

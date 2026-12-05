@@ -15,6 +15,7 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/account.js', ['account.js', 'text/javascript']],
+  ['/profile-details.js', ['profile-details.js', 'text/javascript']],
   ['/favicon.png', ['favicon.png', 'image/png']],
   ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
 ]);
@@ -100,14 +101,22 @@ async function forward(request, response, path) {
 
   const endpoint = new URL(upstream.href);
   endpoint.pathname = upstream.pathname.replace(/\/$/, '') + path;
-  const result = await fetch(endpoint, {
-    method: request.method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body,
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
-  return send(response, result.status, JSON.stringify(await result.json()));
+  try {
+    const result = await fetch(endpoint, {
+      method: request.method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+    return send(response, result.status, JSON.stringify(await result.json()));
+  } catch (error) {
+    if (request.method === 'POST') {
+      console.warn('Cloud Run scoring request failed', error.cause?.code ?? error.name);
+      return send(response, 502, '{"message":"The app could not reach the scoring service.","code":"SCORING_UNAVAILABLE"}');
+    }
+    throw error;
+  }
 }
 
 export async function handleRequest(request, response, route) {

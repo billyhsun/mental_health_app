@@ -1,4 +1,5 @@
 import { accountRequest, initializeAccount } from './account.js';
+import { ageFromBirthDate, regionFromEthnicity } from './profile-details.js';
 
 const assessments = [
   { id: 'anxiety_moderate', title: 'Anxiety', icon: '≈', tone: 'sage', description: 'Reflect on worry, fear, and physical signs of anxiety.' },
@@ -88,13 +89,13 @@ function readProfile() {
 
 function loadProfileForm() {
   const details = readProfile();
-  const age = profileForm.elements.namedItem('age');
-  age.value = details.age ?? '';
-  let review = !age.validity.valid;
-  if (review) age.value = '';
-  for (const name of ['gender', 'ethnicity', 'region']) {
+  profileForm.elements.namedItem('name').value = details.name ?? '';
+  profileForm.elements.namedItem('date_of_birth').value = details.date_of_birth ?? '';
+  let review = false;
+  for (const name of ['gender', 'ethnicity']) {
     const field = profileForm.elements.namedItem(name);
-    const oldValue = String(details[name] ?? '').trim().toLowerCase();
+    let oldValue = String(details[name] ?? '').trim().toLowerCase();
+    if (name === 'ethnicity' && oldValue === 'white') oldValue = 'caucasian';
     const choice = [...field.options].find(({ value }) => value.toLowerCase() === oldValue);
     field.value = choice?.value ?? '';
     if (!choice) review = true;
@@ -109,11 +110,20 @@ function setProfileBusy(busy) {
 profileForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const details = Object.fromEntries(new FormData(profileForm));
+  const previous = readProfile();
+  const age = ageFromBirthDate(details.date_of_birth);
+  if (details.date_of_birth && (age === null || age < 16 || age > 120)) {
+    profileStatus.textContent = 'Enter a valid date of birth for an age between 16 and 120.';
+    return;
+  }
+  details.name = details.name.trim();
+  details.date_of_birth ||= previous.date_of_birth ? null : undefined;
+  details.age = age ?? (previous.date_of_birth ? null : Number(previous.age) || null);
+  if (details.age !== null && (details.age < 16 || details.age > 120)) details.age = null;
   const identity = accountSession;
   setProfileBusy(true);
   try {
     if (identity) {
-      details.age = details.age === '' ? null : Number(details.age);
       await accountRequest('profile', identity, 'PUT', details);
       if (accountSession !== identity) return;
       accountProfile = details;
@@ -321,6 +331,7 @@ const accountReady = initializeAccount(changeAccount, (message = 'Sign-in is tem
 async function request(path, options) {
   const response = await fetch('/api/' + path, options);
   const payload = await response.json();
+  if (payload.code === 'SCORING_UNAVAILABLE') throw new Error(payload.code);
   if (!response.ok || payload.message) throw new Error('Survey request failed');
   return payload;
 }
@@ -391,15 +402,16 @@ function fieldFor(item, details) {
     field.min = question.min;
     field.max = question.max;
     field.step = question.step;
-    if (id === 'age' && details.age) {
-      field.value = details.age;
+    if (id === 'age') {
+      field.value = ageFromBirthDate(details.date_of_birth) ?? details.age ?? '';
       if (!field.validity.valid) field.value = '';
     }
   } else {
     field.append(new Option('Choose an answer', '', true, true));
     for (const choice of question.choices) field.append(new Option(choice.text, choice.value));
-    if ((id === 'gender' || id === 'region') && details[id]) {
-      const saved = details[id].trim().toLowerCase();
+    const value = id === 'region' && Object.hasOwn(details, 'ethnicity') ? regionFromEthnicity(details.ethnicity) : details[id];
+    if ((id === 'gender' || id === 'region') && value) {
+      const saved = value.trim().toLowerCase();
       const match = question.choices.find(({ text }) => text.trim().toLowerCase() === saved);
       if (match) field.value = match.value;
     }
@@ -456,8 +468,10 @@ function renderSurvey(active, survey, questions) {
         }),
       });
       if (session === active) renderResult(active.assessment, result);
-    } catch {
-      if (session === active) status.textContent = 'We couldn’t calculate your result. Your answers are still here. Please try again.';
+    } catch (error) {
+      if (session === active) status.textContent = error.message === 'SCORING_UNAVAILABLE'
+        ? 'The scoring service couldn’t be reached. Your answers are still here. Try again once the connection is available.'
+        : 'We couldn’t calculate your result. Your answers are still here. Please try again.';
     } finally {
       submit.disabled = false;
       form.removeAttribute('aria-busy');
@@ -471,6 +485,48 @@ function renderSurvey(active, survey, questions) {
   setDisplayAdVisible(true);
 }
 
+function resultDial(score) {
+  const dial = element('div', '', 'result-dial');
+  dial.setAttribute('aria-hidden', 'true');
+  const canvas = document.createElement('canvas');
+  canvas.width = 560;
+  canvas.height = 286;
+  const scale = element('div', '', 'result-dial-scale');
+  scale.append(element('span', '0%'), element('span', '50%'), element('span', '100%'));
+  dial.append(canvas, scale);
+
+  const context = canvas.getContext('2d');
+  if (!context) return dial;
+  const x = 280;
+  const y = 260;
+  const radius = 228;
+  const angle = Math.PI + score * Math.PI;
+  context.lineWidth = 24;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.arc(x, y, radius, Math.PI, 2 * Math.PI);
+  context.strokeStyle = '#b8cbbf';
+  context.stroke();
+  if (score > 0) {
+    context.beginPath();
+    context.arc(x, y, radius, Math.PI, angle);
+    context.strokeStyle = '#3b7057';
+    context.stroke();
+  }
+
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(x + Math.cos(angle) * 193, y + Math.sin(angle) * 193);
+  context.strokeStyle = '#244b3e';
+  context.lineWidth = 8;
+  context.stroke();
+  context.beginPath();
+  context.arc(x, y, 13, 0, 2 * Math.PI);
+  context.fillStyle = '#244b3e';
+  context.fill();
+  return dial;
+}
+
 function renderResult(assessment, result) {
   if (!Number.isFinite(result.positive) || result.positive < 0 || result.positive > 1) {
     throw new Error('Unexpected model result');
@@ -479,7 +535,7 @@ function renderResult(assessment, result) {
   setDisplayAdVisible(false);
   const value = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 }).format(result.positive);
   const summary = element('div', '', 'result');
-  summary.append(element('p', label), element('strong', value));
+  summary.append(element('p', label), resultDial(result.positive), element('strong', value));
   title.textContent = assessment.title + ' result';
   panel.replaceChildren(summary, element('p', 'Use this result as a starting point for reflection. If these feelings are affecting your daily life, consider discussing them with a qualified healthcare professional.'),
     button('Retake questionnaire', () => open(assessment)));
